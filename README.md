@@ -100,25 +100,22 @@ The data-protection keychain requires a code-signing identity and a provisioning
 
 ### Source-installed development shell
 
-With `SECCY_SIGNING_IDENTITY`, `SECCY_PROFILE`, and `SECCY_NOTARY_PROFILE` configured:
+With the repository’s fnox age key available and notarization set up on this Mac:
 
 ```sh
 mise run macos/install-source
 ~/.local/bin/seccy shell work
 ```
 
-Instead of keeping a profile path configured, store the binary profile as an
-encrypted Base64 secret in the repository's existing fnox age provider:
+To rotate the provisioning profile or signing identity in fnox:
 
 ```sh
 base64 < /path/to/seccy.provisionprofile | fnox set SECCY_PROFILE_BASE64 --provider age
 printf '%s' 'Developer ID Application: Your Name (TEAMID)' | fnox set SECCY_SIGNING_IDENTITY --provider age
-mise run macos/install-source
 ```
 
 The `package` and macOS `build:archive` tasks load missing `SECCY_SIGNING_IDENTITY`
 and `SECCY_PROFILE_BASE64` values through targeted `fnox exec --only` selections.
-An existing `SECCY_PROFILE` file also satisfies the profile requirement.
 `notarize` and `macos/install-source` inherit this through the `package` dependency.
 CI-provided variables take precedence and do not require fnox decryption.
 
@@ -135,15 +132,11 @@ mise run macos/install-source
 the credentials stored under that name. They do not need the Apple password in
 their environment.
 
-Packaging accepts either `SECCY_PROFILE` (preferred when both are set) or
-`SECCY_PROFILE_BASE64`. The latter is decoded into a private temporary directory
-and removed on exit; the signed profile is also embedded in the final app as
-required for distribution. Notarization credentials still need to be configured.
+Packaging decodes `SECCY_PROFILE_BASE64` into a private temporary directory,
+embeds the profile in the app, and removes the temporary copy on exit.
 
-CI already receives `SECCY_PROFILE_BASE64` from the GitHub Actions secret in the
-`release-cli` environment. `scripts/macos-ci.sh` decodes it under `RUNNER_TEMP`,
-exports `SECCY_PROFILE` through `GITHUB_ENV`, and removes the temporary profile in
-the workflow's cleanup step. To publish the fnox-managed value to that CI secret:
+CI passes `SECCY_PROFILE_BASE64` from the `release-cli` GitHub Actions environment
+directly to the build step. To update that secret after rotation:
 
 ```sh
 fnox get SECCY_PROFILE_BASE64 | gh secret set SECCY_PROFILE_BASE64 --env release-cli
@@ -212,6 +205,15 @@ Appearance and authorization-state controls work with captured requests; live
 Touch ID is disabled for replay. **Back to examples** restores the synthetic
 fixtures.
 
+For a live UI review from this checkout, run `mise run :macos/ui:review`.
+It installs from source, starts a capture session with key `auth`, and requests
+`VERY_SECRET` alone and then `VERY_SECRET` through `VERY_SECRET5` together.
+In `~/code/tmp/seccy-test` it appends to `README.md`, commits that change,
+pushes and pulls, then pushes from `nested/deeply/another/git/repo`. Both repos
+need SSH remotes with upstreams. Override the key or repository paths with
+`SECCY_SMOKE_KEY`, `SECCY_SMOKE_REPO`, and `SECCY_SMOKE_NESTED_REPO`.
+Captures land in `tmp/captures` in this checkout.
+
 On macOS, captures are saved before authorization/key use, including requests
 that are subsequently denied and operations using `notify` keys. The versioned
 JSON contains the original Rust→Swift request, full process diagnostics and
@@ -229,45 +231,27 @@ capture path. No debug logging or custom-UI setting is required.
 Captures contain real arguments, paths, and payloads. Review them before sharing
 or checking them into the repository as fixtures.
 
-Create a macOS App ID (default `fyi.seccy.cli`) and matching provisioning profile in your Apple Developer account, and install its signing certificate. Package with:
+With the fnox age key available and the matching Developer ID signing identity installed in Keychain, package with:
 
 ```sh
-export SECCY_SIGNING_IDENTITY='Developer ID Application: Your Name (TEAMID)'
-export SECCY_PROFILE='/absolute/path/to/seccy.provisionprofile'
 mise run package
 export PATH="$PWD/target/Seccy.app/Contents/MacOS:$PATH"
 ```
 
-Run the executable **inside** the bundle; retain the bundle and embedded profile together when installing it elsewhere. Keep the same app identifier, keychain group and signing team across upgrades. Signing and provisioning credentials are not included in this repository. The package task builds and signs; it does not notarize or distribute the application. It generates the macOS app icon from `assets/icon-macos.png` using the built-in `sips` and `iconutil` tools.
+Run the executable **inside** the bundle; retain the bundle and embedded profile together when installing it elsewhere. Keep the same app identifier, keychain group and signing team across upgrades. The package task builds and signs; it does not notarize or distribute the application. It generates the macOS app icon from `assets/icon-macos.png` using the built-in `sips` and `iconutil` tools.
 
 ### Notarize for another Mac
 
 Use a Developer ID Application certificate and matching Developer ID profile.
-Set these alongside the signing settings in `mise.local.toml` (see
-`mise.local.toml.example`):
-
-```toml
-SECCY_APPLE_ID = "your-apple-account@example.com"
-SECCY_TEAM_ID = "YOUR_TEAM_ID"
-SECCY_NOTARY_PROFILE = "seccy-notary"
-```
-
-Create an app-specific password at [account.apple.com](https://account.apple.com/),
-then run the one-time setup in an interactive terminal:
+The setup task loads `SECCY_APPLE_ID`, `SECCY_TEAM_ID`, `SECCY_NOTARY_PROFILE`,
+and `SECCY_APPLE_PASSWORD` from fnox to register the credentials in Keychain.
+Run it once per Mac or after rotating the app-specific password at
+[account.apple.com](https://account.apple.com/):
 
 ```sh
 mise run notarize:setup
 ```
 
-Enter the app-specific password when prompted, or supply it through the environment:
-
-```sh
-SECCY_APPLE_PASSWORD='xxxx-xxxx-xxxx-xxxx' mise run notarize:setup
-```
-
-You can also set `SECCY_APPLE_PASSWORD` in your local mise config or inject it
-through fnox later. The setup script passes it to `notarytool --password`.
-Credentials are validated and stored in Keychain under `SECCY_NOTARY_PROFILE`.
 If that Keychain profile is already configured, skip setup.
 
 For each release:

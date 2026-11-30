@@ -148,9 +148,24 @@ fn check_configured_identity(config: &seccy_core::Config, state: &State, name: &
     Ok(())
 }
 
+fn managed_entry(name: &str, secret: &Secret, config: &Config) -> serde_json::Value {
+    let aliases: std::collections::BTreeMap<_, _> = secret
+        .recipients
+        .iter()
+        .filter_map(|alias| {
+            Some((
+                envelope::fingerprint(config.recipients.get(alias)?).ok()?,
+                alias,
+            ))
+        })
+        .collect();
+    json!({"name": name, "value": secret.value, "source": config.origins.get(name).map(|p| p.to_string_lossy()), "aliases": aliases})
+}
+
 fn decrypt(
     name: &str,
     secret: &Secret,
+    config: &Config,
     selected: Option<&str>,
     key_config: &seccy_core::Config,
 ) -> Result<Zeroizing<Vec<u8>>> {
@@ -165,9 +180,7 @@ fn decrypt(
         None,
         "decrypt-managed",
         &identity,
-        Some(serde_json::to_string(
-            &json!({"name": name, "value": secret.value}),
-        )?),
+        Some(serde_json::to_string(&managed_entry(name, secret, config))?),
     )?;
     let encoded = response["value_base64"]
         .as_str()
@@ -272,7 +285,9 @@ fn decrypt_batch(
         let envelope = envelope::Envelope::parse(&secret.value, name)?;
         let identity = select_identity(&state, &envelope, selected)?;
         check_configured_identity(key_config, &state, &identity)?;
-        entries.push(json!({"key": identity, "name": name, "value": secret.value}));
+        let mut entry = managed_entry(name, secret, config);
+        entry["key"] = identity.into();
+        entries.push(entry);
     }
     drop(lock);
     let mut response = crate::secrets::request(
@@ -451,7 +466,13 @@ pub fn run(
         }
         SecretsCommand::Get(get) => {
             let secret = config.secrets.get(&get.name).context("secret not found")?;
-            let value = decrypt(&get.name, secret, args.identity.as_deref(), &key_config)?;
+            let value = decrypt(
+                &get.name,
+                secret,
+                &config,
+                args.identity.as_deref(),
+                &key_config,
+            )?;
             if output.structured() {
                 output.emit(
                     json!({"ok":true,"name":get.name,"value_base64":B64.encode(&*value)}),
@@ -644,7 +665,7 @@ pub fn run(
                 .collect();
             // All decryptions and encryptions succeed before the single atomic replacement.
             for (name, secret) in &active {
-                let clear = decrypt(name, secret, args.identity.as_deref(), &key_config).with_context(|| format!(
+                let clear = decrypt(name, secret, &config, args.identity.as_deref(), &key_config).with_context(|| format!(
                     "cannot recover {name}; check this file for other recipients. On a working recipient machine, add/enroll the new public recipient and reencrypt. If none can decrypt, enroll a replacement and run secrets reset --recipient <new-alias> to re-enter values"
                 ))?;
                 let value = envelope::encrypt(name, &clear, &public, seccy_macos::wrap_secret_key)?;

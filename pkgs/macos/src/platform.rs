@@ -3,6 +3,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use core_foundation::base::{CFType, TCFType};
 use seccy_core::presentation::{Activity, Operation};
 use seccy_core::{Caller, Identity, KeyStore, Mode, ProcessInfo};
+pub use seccy_macos_ui::SecretInfo;
 use seccy_macos_ui::{Authorization, Request};
 use security_framework::{
     access_control::{ProtectionMode, SecAccessControl},
@@ -160,21 +161,24 @@ impl SecureEnclave {
     /// Share authorization only within this explicitly named batch, never across requests.
     pub fn decrypt_secrets(
         &self,
-        items: &[(&Identity, &str, &str)],
+        items: &[(&Identity, &str, &SecretInfo)],
         caller: &Caller,
     ) -> Result<Vec<zeroize::Zeroizing<Vec<u8>>>> {
         ensure!(!items.is_empty(), "empty secrets batch");
         let mut ciphertexts = Vec::new();
-        for (identity, value, name) in items {
+        for (identity, value, info) in items {
             ensure!(identity.mode == Mode::Prompt, "batch requires prompt keys");
             ensure!(
-                seccy_core::envelope::valid_name(name),
+                seccy_core::envelope::valid_name(&info.name),
                 "invalid secret name"
             );
             ciphertexts.push(decode_envelope(value, identity)?);
         }
         let details = caller.managed_secrets_description(
-            &items.iter().map(|(_, _, name)| *name).collect::<Vec<_>>(),
+            &items
+                .iter()
+                .map(|(_, _, info)| info.name.as_str())
+                .collect::<Vec<_>>(),
             &items
                 .iter()
                 .map(|(key, _, _)| key.name.as_str())
@@ -192,10 +196,11 @@ impl SecureEnclave {
                     .collect::<Vec<_>>()
                     .join(", "),
                 Operation::Secrets {
-                    names: items.iter().map(|(_, _, name)| (*name).into()).collect(),
+                    names: items.iter().map(|(_, _, info)| info.name.clone()).collect(),
                 },
             ),
             None,
+            items.iter().map(|(_, _, info)| (*info).clone()).collect(),
         )?;
         let mut plaintexts = Vec::new();
         for ((expected, _, _), ciphertext) in items.iter().zip(ciphertexts) {
@@ -225,9 +230,10 @@ impl SecureEnclave {
         expected: &Identity,
         value: &str,
         caller: &Caller,
-        name: Option<&str>,
+        info: Option<&SecretInfo>,
     ) -> Result<Vec<u8>> {
         let ciphertext = decode_envelope(value, expected)?;
+        let name = info.map(|info| info.name.as_str());
         let details = if let Some(name) = name {
             ensure!(
                 seccy_core::envelope::valid_name(name),
@@ -250,6 +256,7 @@ impl SecureEnclave {
             caller,
             &activity,
             None,
+            info.into_iter().cloned().collect(),
         )?;
         let key =
             lookup_with_context(&expected.storage_id, expected.mode, as_cf_context(&context))?
@@ -344,6 +351,7 @@ fn authentication_context(
     caller: &Caller,
     activity: &Activity,
     signing: Option<(&[u8], &seccy_core::payload::Payload)>,
+    secret_info: Vec<SecretInfo>,
 ) -> Result<Option<Authorization>> {
     let capture_directory = std::env::var("SECCY_CAPTURE_DIR")
         .ok()
@@ -422,6 +430,7 @@ fn authentication_context(
         seccy_ui::prompt::ProcessRef { pid: p.pid, label }
     }));
     let request = Request {
+        secret_info,
         presentation: seccy_ui::prompt::Prompt::new(
             &activity.operation,
             refs,
@@ -598,6 +607,7 @@ impl KeyStore for SecureEnclave {
             caller,
             &activity,
             Some((message, payload)),
+            vec![],
         )?;
         let cf_context = as_cf_context(&context);
         let key = lookup_with_context(&expected.storage_id, expected.mode, cf_context)?

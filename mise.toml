@@ -65,7 +65,7 @@ run = '''
 set -euo pipefail
 secrets=()
 [[ -n ${SECCY_SIGNING_IDENTITY:-} ]] || secrets+=(--only SECCY_SIGNING_IDENTITY)
-[[ -n ${SECCY_PROFILE:-} || -n ${SECCY_PROFILE_BASE64:-} ]] || secrets+=(--only SECCY_PROFILE_BASE64)
+[[ -n ${SECCY_PROFILE_BASE64:-} ]] || secrets+=(--only SECCY_PROFILE_BASE64)
 if [[ -z ${secrets[*]:-} ]]; then
   exec bash pkgs/macos/scripts/package.sh
 fi
@@ -155,7 +155,7 @@ secrets=()
 for key in SECCY_SIGNING_IDENTITY SECCY_NOTARY_PROFILE; do
   [[ -n ${!key:-} ]] || secrets+=(--only "$key")
 done
-[[ -n ${SECCY_PROFILE:-} || -n ${SECCY_PROFILE_BASE64:-} ]] || secrets+=(--only SECCY_PROFILE_BASE64)
+[[ -n ${SECCY_PROFILE_BASE64:-} ]] || secrets+=(--only SECCY_PROFILE_BASE64)
 if [[ -z ${secrets[*]:-} ]]; then
   exec bash scripts/build.sh "$@"
 fi
@@ -290,6 +290,11 @@ mise run //:release:version
 git push
 git push --tags
 '''
+
+[tasks."macos/ui:review"]
+description = "Install from source and capture live secret and Git prompts in the smoke-test repositories"
+depends = ["//:macos/install-source"]
+run = '''seccy shell "${SECCY_SMOKE_KEY:-auth}" --capture "$PWD/tmp/captures" --command 'bash scripts/macos-ui-smoke.sh' '''
 
 [tasks."macos/ui:build"]
 description = "Build the SwiftUI gallery (no signing credentials required)"

@@ -13,6 +13,8 @@ pub struct Request {
     pub fingerprint: String,
     #[serde(rename = "keyInfo")]
     pub key_info: Vec<KeyInfo>,
+    #[serde(rename = "secretInfo", skip_serializing_if = "Vec::is_empty")]
+    pub secret_info: Vec<SecretInfo>,
     pub executable: String,
     pub pid: i32,
     pub processes: Vec<Process>,
@@ -47,6 +49,15 @@ pub struct Process {
     pub start_seconds: u64,
     pub start_microseconds: u64,
     pub bundle_paths: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct SecretInfo {
+    pub name: String,
+    pub source: Option<String>,
+    pub fingerprint: String,
+    /// Envelope recipient fingerprint -> configured display alias, when known.
+    pub recipients: std::collections::BTreeMap<String, Option<String>>,
 }
 
 pub fn pid_label(pid: i32) -> String {
@@ -195,6 +206,7 @@ mod native {
                 key: "work".into(),
                 fingerprint: "sample".into(),
                 key_info: vec![],
+                secret_info: vec![],
                 executable: "/usr/bin/git".into(),
                 pid: 123,
                 processes: vec![],

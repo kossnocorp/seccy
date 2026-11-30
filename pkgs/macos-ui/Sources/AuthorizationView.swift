@@ -17,6 +17,7 @@ enum UIPalette {
     static let chipFill = Color.primary.opacity(0.05)
     static let chipOutline = Color.primary.opacity(0.14)
     static let badgeOutline = secondary.opacity(0.25)
+    static let badgeFill = secondary.opacity(0.22)
     static let accent = Color.accentColor
     static let selectionFill = accent.opacity(0.1)
     static let success = Color.green
@@ -101,6 +102,13 @@ enum PromptNode: Codable {
     }
 }
 
+struct SecretInfo: Codable {
+    let name: String
+    let source: String?
+    let fingerprint: String
+    let recipients: [String: String?]
+}
+
 struct AuthorizationRequest: Codable {
     var presentation: PromptPresentation? = nil
     var content: AuthorizationContent
@@ -119,6 +127,7 @@ struct AuthorizationRequest: Codable {
     var diagnostics: String? = nil
     var isReplay: Bool? = nil
     var keyInfo: [KeyInfo]? = nil
+    var secretInfo: [SecretInfo]? = nil
     var ancestryInterruption: String? = nil
 
     var title: String { content.title }
@@ -217,7 +226,17 @@ struct ProcessPresentation: Codable, Identifiable {
 }
 
 enum ProcessIconResolver {
+    static let listIconSide: CGFloat = 28
     static var fallback: NSImage { NSWorkspace.shared.icon(for: .unixExecutable) }
+
+    // Pin the list representation before scaling: some 16pt system icon
+    // variants include a light backplate that isn't part of the larger artwork.
+    static func chipArtwork(_ process: ProcessPresentation) -> NSImage {
+        let icon = resolve(process)
+        var rect = CGRect(x: 0, y: 0, width: listIconSide, height: listIconSide)
+        guard let cg = icon.cgImage(forProposedRect: &rect, context: nil, hints: nil) else { return icon }
+        return NSImage(cgImage: cg, size: rect.size)
+    }
 
     // PID reuse must not attach another application's icon to this snapshot.
     private static func matches(_ process: ProcessPresentation) -> Bool {
@@ -367,7 +386,7 @@ private struct ProcessIdentityView: View {
         HStack(alignment: .center, spacing: prominent ? PopoverLayout.blockPadding : 12) {
             Image(nsImage: icon ?? ProcessIconResolver.fallback)
                 .resizable().scaledToFit()
-                .frame(width: prominent ? 48 : 28, height: prominent ? 48 : 28)
+                .frame(width: prominent ? 48 : ProcessIconResolver.listIconSide, height: prominent ? 48 : ProcessIconResolver.listIconSide)
                 .padding(artworkAdjustment)
                 .opacity(UIPalette.secondaryIconOpacity)
                 .allowsHitTesting(false)
@@ -404,6 +423,7 @@ private struct ProcessIdentityView: View {
 private struct InlineChipAppearance: ViewModifier {
     let hovered: Bool
     var presented = false
+    var materialBackdrop = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
@@ -412,6 +432,7 @@ private struct InlineChipAppearance: ViewModifier {
         return content.padding(.horizontal, 4).padding(.vertical, 2)
             .background(shape.fill(hovered ? UIPalette.chipFill : UIPalette.clear)
                 .animation(animation, value: hovered))
+            .background { if materialBackdrop { shape.fill(UIPalette.badgeFill).background(.regularMaterial, in: shape) } }
             .overlay(shape.strokeBorder(hovered || presented ? UIPalette.chipOutline : UIPalette.clear)
                 .animation(animation, value: hovered || presented))
             .contentShape(Rectangle())
@@ -420,6 +441,7 @@ private struct InlineChipAppearance: ViewModifier {
 
 private struct InlineInfoButton<Label: View, Panel: View>: View {
     let tooltip: String
+    var materialBackdrop = false
     @ViewBuilder var label: () -> Label
     @ViewBuilder var panel: () -> Panel
     @State private var hovered = false
@@ -427,7 +449,7 @@ private struct InlineInfoButton<Label: View, Panel: View>: View {
 
     var body: some View {
         Button { presented.toggle() } label: {
-            label().modifier(InlineChipAppearance(hovered: hovered, presented: presented))
+            label().modifier(InlineChipAppearance(hovered: hovered, presented: presented, materialBackdrop: materialBackdrop))
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
@@ -556,6 +578,40 @@ private struct DetailHeight: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 
+private struct CountedPopoverTitle: View {
+    let title: String
+    let count: Int
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Text(title).font(.headline)
+            Text("\(count)").font(.caption.weight(.semibold).monospacedDigit())
+                .padding(.horizontal, 5).frame(minWidth: 17, minHeight: 17)
+                .background(UIPalette.badgeFill, in: Capsule())
+        }.accessibilityElement(children: .combine)
+    }
+}
+
+private struct ListDetailBody<Item, Rows: View, Detail: View>: View {
+    let selection: Item?
+    @ViewBuilder var rows: () -> Rows
+    @ViewBuilder var detail: (Item) -> Detail
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            // Keep the list mounted so returning to it preserves the scroll position.
+            rows().opacity(selection == nil ? 1 : 0)
+                .allowsHitTesting(selection == nil).accessibilityHidden(selection != nil)
+                .frame(height: selection == nil ? nil : 0)
+            if let selection {
+                detail(selection).transition(.move(edge: .trailing))
+            }
+        }.clipped()
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: selection != nil)
+    }
+}
+
 private struct ProcessPanel: View {
     let processes: [ProcessPresentation]
     let interruption: String?
@@ -563,7 +619,6 @@ private struct ProcessPanel: View {
     @State private var direct: Bool
     @State private var highlighted: String?
     @State private var detailHeight: CGFloat = 64
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(_ processes: [ProcessPresentation], interruption: String?, initial: ProcessPresentation? = nil) {
         self.processes = processes
@@ -580,7 +635,7 @@ private struct ProcessPanel: View {
                     Button {
                         highlighted = process.id
                         direct = false
-                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { selection = process }
+                        selection = process
                     } label: {
                         Color.clear.contentShape(Rectangle())
                     }.buttonStyle(.plain)
@@ -634,12 +689,12 @@ private struct ProcessPanel: View {
             HStack {
                 if selection != nil {
                     Button {
-                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { selection = nil }
+                        selection = nil
                     } label: { Image(systemName: direct ? "list.bullet" : "chevron.backward").frame(width: 16) }
                     .help(Copy.text(direct ? "ui-chain-all" : "ui-chain-back"))
                     .accessibilityLabel(Copy.text(direct ? "ui-chain-all" : "ui-chain-back"))
                 }
-                Text(Copy.text("ui-process-chain")).font(.headline)
+                CountedPopoverTitle(title: Copy.text("ui-process-chain"), count: processes.count)
                 Spacer()
                 if let selection, let index = processes.firstIndex(where: { $0.id == selection.id }) {
                     HStack(spacing: 4) {
@@ -652,8 +707,7 @@ private struct ProcessPanel: View {
             .frame(maxWidth: .infinity, minHeight: 42, alignment: .leading)
             .background(UIPalette.barTint)
             Divider()
-            ZStack(alignment: .topLeading) {
-                // Keep the list mounted so Back preserves its scroll position.
+            ListDetailBody(selection: selection) {
                 ScrollViewReader { proxy in
                     VStack(alignment: .leading, spacing: 8) {
                         if let interruption {
@@ -671,10 +725,7 @@ private struct ProcessPanel: View {
                     .padding(.vertical, PopoverLayout.listEdgeInset)
                     .onAppear { if let highlighted { proxy.scrollTo(highlighted) } }
                 }
-                .opacity(selection == nil ? 1 : 0).allowsHitTesting(selection == nil)
-                .accessibilityHidden(selection != nil)
-                .frame(height: selection == nil ? nil : 0)
-                if let process = selection {
+            } detail: { process in
                     ScrollView {
                         VStack(alignment: .leading, spacing: 12) {
                             ProcessIdentityView(process: process, prominent: true)
@@ -691,9 +742,7 @@ private struct ProcessPanel: View {
                     }
                     .onPreferenceChange(DetailHeight.self) { if $0 > 0 { detailHeight = ceil($0) } }
                     .frame(height: min(detailHeight, PopoverLayout.maxProcessBodyHeight))
-                    .transition(.move(edge: .trailing))
-                }
-            }.clipped()
+            }
         }.multilineTextAlignment(.leading).frame(width: 390).fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -707,7 +756,7 @@ private struct ProcessChipLabel: View {
             Image(nsImage: icon ?? ProcessIconResolver.fallback)
                 .resizable().frame(width: 16, height: 16).accessibilityHidden(true)
             Text(verbatim: label.map { AuthorizationRequest.display($0) } ?? process.chipName).bold().lineLimit(1).truncationMode(.middle)
-        }.task(id: process.id) { icon = ProcessIconResolver.resolve(process) }
+        }.task(id: process.id) { icon = ProcessIconResolver.chipArtwork(process) }
     }
 }
 
@@ -723,50 +772,231 @@ extension ProcessPresentation {
     }
 }
 
-private struct SecretWidth: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+private struct KeyHeading: View {
+    static let icon = Copy.icon("key", size: 20)
+    let name: String
+    var body: some View {
+        HStack(spacing: PopoverLayout.blockPadding) {
+            Image(nsImage: Self.icon).accessibilityHidden(true)
+            Text(verbatim: AuthorizationRequest.display(name)).font(.headline)
+        }
+    }
 }
 
-private struct SecretNamesButton: View {
+private struct KeyFields: View {
+    let entry: KeyInfo
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            keyField("ui-key-fingerprint", entry.fingerprint)
+            if let algorithm = entry.algorithm { keyField("ui-key-algorithm", algorithm) }
+            if let path = entry.publicKeyPath {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(Copy.text("ui-key-public-file")).font(.caption).foregroundStyle(UIPalette.secondary)
+                    FinderPath(path: path).font(.body.monospaced())
+                }
+            }
+        }
+    }
+    private func keyField(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(Copy.text(label)).font(.caption).foregroundStyle(UIPalette.secondary)
+            Text(verbatim: AuthorizationRequest.display(value)).font(.body.monospaced()).textSelection(.enabled)
+        }
+    }
+}
+
+private struct SecretPanel: View {
     let names: [String]
-    @State private var idealWidth: CGFloat = 0
+    let info: [SecretInfo]
+    let keys: [KeyInfo]
+    @State private var selection: Int?
+    @State private var listHeight: CGFloat = 277
+
+    init(names: [String], info: [SecretInfo], keys: [KeyInfo], initial: Int? = nil) {
+        self.names = names
+        self.info = info
+        self.keys = keys
+        _selection = State(initialValue: initial)
+    }
+
+    private func field(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(Copy.text(label)).font(.caption).foregroundStyle(UIPalette.secondary)
+            Text(verbatim: AuthorizationRequest.display(value, limit: Int.max)).font(.body.monospaced())
+        }
+    }
 
     var body: some View {
-        let preview = names.prefix(3).map { AuthorizationRequest.display($0, limit: Int.max) }.joined(separator: ", ")
         let title = Copy.text("ui-secret-list")
-        InlineInfoButton(tooltip: title) {
-            Text(verbatim: preview).lineLimit(1).hidden()
-                .overlay(GeometryReader { space in
-                    Text(verbatim: preview).fixedSize()
-                        .background(GeometryReader { g in
-                            Color.clear.preference(key: SecretWidth.self, value: g.size.width)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                if selection != nil {
+                    Button { selection = nil } label: { Image(systemName: "list.bullet") }
+                        .accessibilityLabel(title).help(title)
+                }
+                CountedPopoverTitle(title: title, count: names.count)
+                Spacer()
+                if let i = selection {
+                    ForEach([-1, 1], id: \.self) { delta in
+                        let label = Copy.text(delta < 0 ? "ui-secret-previous" : "ui-secret-next")
+                        Button { selection = i + delta } label: {
+                            Image(systemName: delta < 0 ? "chevron.left" : "chevron.right")
+                        }.disabled(!names.indices.contains(i + delta)).accessibilityLabel(label).help(label)
+                    }
+                }
+            }.padding(.horizontal, PopoverLayout.inset).frame(height: 42).background(UIPalette.barTint)
+            Divider()
+            ListDetailBody(selection: selection) {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(names.indices, id: \.self) { i in
+                            Button { selection = i } label: {
+                                HStack {
+                                    Text(verbatim: AuthorizationRequest.display(names[i], limit: Int.max))
+                                        .font(.body.monospaced())
+                                    Spacer()
+                                    Image(systemName: "chevron.forward")
+                                }.padding(PopoverLayout.listItemInset).contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                            if i != names.indices.last { Divider() }
+                        }
+                    }.padding(PopoverLayout.listEdgeInset)
+                        .background(GeometryReader { size in
+                            Color.clear.preference(key: DetailHeight.self, value: size.size.height)
                         })
-                        .frame(width: space.size.width, alignment: .leading).clipped()
+                }
+                .onPreferenceChange(DetailHeight.self) { if $0 > 0 { listHeight = $0 } }
+                .frame(height: min(listHeight, 277))
+            } detail: { i in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(spacing: PopoverLayout.blockPadding) {
+                            Image(nsImage: Copy.icon("data_object", size: 20)).accessibilityHidden(true)
+                            Text(verbatim: AuthorizationRequest.display(names[i], limit: Int.max)).font(.headline.monospaced())
+                        }.popoverBlock()
+                        if let detail = info.first(where: { $0.name == names[i] }) {
+                            VStack(alignment: .leading, spacing: 12) {
+                                if let path = detail.source {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(Copy.text("ui-secret-source")).font(.caption).foregroundStyle(UIPalette.secondary)
+                                        FinderPath(path: path, label: AuthorizationRequest.abbreviatedDirectory(path))
+                                            .font(.body.monospaced())
+                                    }
+                                } else { field("ui-secret-source", Copy.text("ui-secret-unavailable")) }
+                                field("ui-secret-fingerprint", detail.fingerprint)
+                            }.popoverBlock()
+                            ForEach(detail.recipients.keys.sorted(), id: \.self) { fp in
+                                let key = keys.first { $0.fingerprint == fp } ?? KeyInfo(
+                                    name: (detail.recipients[fp] ?? nil) ?? Copy.text("ui-recipient-key"), fingerprint: fp)
+                                VStack(alignment: .leading, spacing: 8) {
+                                    KeyHeading(name: key.name)
+                                    Divider()
+                                    KeyFields(entry: key)
+                                }.popoverBlock()
+                            }
+                        } else { Text(Copy.text("ui-secret-unavailable")).popoverBlock() }
+                    }.textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(PopoverLayout.inset)
+                }.frame(height: 257)
+            }
+        }.lineLimit(nil).multilineTextAlignment(.leading).frame(width: 390)
+    }
+}
+
+private extension View {
+    func reportSentenceWidth(_ width: Binding<CGFloat>) -> some View {
+        background(GeometryReader { g in
+            Color.clear.onAppear { width.wrappedValue = g.size.width }
+                .onChange(of: g.size.width) { width.wrappedValue = $0 }
+        })
+    }
+}
+
+private struct SecretSentence<Prefix: View, Suffix: View>: View {
+    let names: [String]
+    let info: [SecretInfo]
+    let keys: [KeyInfo]
+    @ViewBuilder let prefix: () -> Prefix
+    @ViewBuilder let suffix: () -> Suffix
+    @State private var width: CGFloat = 0
+    @State private var prefixWidth: CGFloat = 0
+    @State private var suffixWidth: CGFloat = 0
+    @State private var badgeHovered = false
+
+    var body: some View {
+        let lines = SecretPreview.lines(names, width: width, prefix: prefixWidth, suffix: suffixWidth)
+        VStack(spacing: 0) {
+            ForEach(lines.indices, id: \.self) { i in
+                HStack(spacing: 0) {
+                    if i == 0 { prefix().reportSentenceWidth($prefixWidth).layoutPriority(1) }
+                    if !lines[i].indices.isEmpty {
+                        let line = lines[i]
+                        HStack(spacing: 0) {
+                            ForEach(line.indices, id: \.self) { index in
+                                InlineInfoButton(tooltip: AuthorizationRequest.display(names[index])) {
+                                    Text(verbatim: SecretPreview.label(names, index)).font(Font(SecretPreview.font))
+                                } panel: { SecretPanel(names: names, info: info, keys: keys, initial: index) }
+                            }
+                        }.fixedSize().frame(width: line.fade ? max(0, width - suffixWidth) : nil, alignment: .leading)
+                        .clipped().contentShape(Rectangle())
+                        .allowsHitTesting(!line.fade || !badgeHovered)
                         .mask(HStack(spacing: 0) {
                             Color.primary
-                            if names.count > 3 || idealWidth > space.size.width + 0.5 {
+                            if line.fade {
                                 LinearGradient(colors: [.primary, .clear], startPoint: .leading, endPoint: .trailing)
-                                    .frame(width: min(24, space.size.width / 2))
+                                    .frame(width: 58)
                             }
                         })
-                })
-                .onPreferenceChange(SecretWidth.self) { idealWidth = $0 }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(title): \(names.count)")
-        } panel: {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("\(title) (\(names.count))").font(.headline)
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(names.indices, id: \.self) { i in
-                            Text(verbatim: AuthorizationRequest.display(names[i], limit: Int.max))
-                                .fixedSize(horizontal: false, vertical: true)
+                        .overlay(alignment: .trailing) {
+                            if line.fade {
+                                InlineInfoButton(tooltip: Copy.text("ui-secret-list"), materialBackdrop: true) {
+                                    HStack(spacing: 4) {
+                                        Text("\(names.count)").font(.caption.weight(.semibold).monospacedDigit())
+                                        Image(systemName: "ellipsis").font(.caption.weight(.bold))
+                                    }
+                                    .accessibilityLabel("\(Copy.text("ui-secret-list")): \(names.count)")
+                                } panel: { SecretPanel(names: names, info: info, keys: keys) }
+                                .onHover { badgeHovered = $0 }
+                            }
                         }
-                    }.frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+                    }
+                    if i == lines.count - 1 { suffix().reportSentenceWidth($suffixWidth).layoutPriority(1) }
                 }
-            }.lineLimit(nil).padding(PopoverLayout.inset).frame(width: 340, height: 220)
+            }
+        }.frame(maxWidth: .infinity).reportSentenceWidth($width)
+    }
+}
+
+enum SecretPreview {
+    static let maxLines = 2
+    static let font = NSFont.monospacedSystemFont(ofSize: NSFont.preferredFont(forTextStyle: .title3).pointSize, weight: .regular)
+
+    static func label(_ names: [String], _ index: Int) -> String {
+        AuthorizationRequest.display(names[index], limit: Int.max) + (index == names.count - 1 ? "" : ",")
+    }
+
+    static func lines(_ names: [String], width: CGFloat, prefix: CGFloat, suffix: CGFloat)
+        -> [(indices: Range<Int>, fade: Bool)] {
+        var result: [(Range<Int>, Bool)] = []
+        var index = 0
+        for row in 0..<maxLines {
+            // Each clickable fragment has the inline chip's four-point inset on both sides.
+            let space = width - (row == 0 ? prefix : 0)
+            let start = index
+            var used: CGFloat = 0
+            while index < names.count {
+                let last = index == names.count - 1
+                used += ceil((label(names, index) as NSString).size(withAttributes: [.font: font]).width) + 8
+                let finalRow = row == maxLines - 1
+                if used > space - (last || finalRow ? suffix : 0) {
+                    if finalRow { return result + [(start..<(index + 1), true)] }
+                    break
+                }
+                index += 1
+            }
+            result.append((start..<index, false))
+            if index == names.count { break }
         }
+        return result
     }
 }
 
@@ -799,12 +1029,10 @@ struct AuthorizationView: View {
         return first
     }
 
-    private static let inlineKeyIcon = Copy.icon("key", size: 20)
-
     private func keyButton(_ label: String) -> some View {
         InlineInfoButton(tooltip: request.fingerprint) {
             HStack(spacing: 4) {
-                Image(nsImage: Self.inlineKeyIcon).accessibilityHidden(true)
+                Image(nsImage: KeyHeading.icon).accessibilityHidden(true)
                 Text(verbatim: label).bold()
             }
         } panel: {
@@ -814,35 +1042,13 @@ struct AuthorizationView: View {
                     ForEach(entries.indices, id: \.self) { index in
                         let entry = entries[index]
                         if index > 0 { Divider() }
-                        HStack(spacing: PopoverLayout.blockPadding) {
-                            Image(nsImage: Self.inlineKeyIcon).accessibilityHidden(true)
-                            Text(verbatim: AuthorizationRequest.display(entry.name)).font(.headline)
-                        }.popoverBlock()
-                        VStack(alignment: .leading, spacing: 12) {
-                            keyField("ui-key-fingerprint", entry.fingerprint)
-                            if let algorithm = entry.algorithm { keyField("ui-key-algorithm", algorithm) }
-                            if let path = entry.publicKeyPath { publicKeyFileField(path) }
-                        }.popoverBlock()
+                        KeyHeading(name: entry.name).popoverBlock()
+                        KeyFields(entry: entry).popoverBlock()
                     }
                 }.padding(PopoverLayout.inset).frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(width: 340, height: entries.count > 1 ? 300 : 247)
             .multilineTextAlignment(.leading)
-        }
-    }
-
-    private func publicKeyFileField(_ path: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(Copy.text("ui-key-public-file")).font(.caption).foregroundStyle(UIPalette.secondary)
-            FinderPath(path: path).font(.system(.body, design: .monospaced))
-        }
-    }
-
-    private func keyField(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(Copy.text(label)).font(.caption).foregroundStyle(UIPalette.secondary)
-            Text(verbatim: AuthorizationRequest.display(value)).font(.system(.body, design: .monospaced))
-                .textSelection(.enabled)
         }
     }
 
@@ -954,7 +1160,8 @@ struct AuthorizationView: View {
             }.font(.callout).foregroundStyle(UIPalette.secondary)
         case .keys(let names): keyButton(names.map { AuthorizationRequest.display($0) }.joined(separator: ", "))
         case .action(let label): actionButton(label)
-        case .secrets(let names): SecretNamesButton(names: names)
+        case .secrets(let names):
+            SecretSentence(names: names, info: request.secretInfo ?? [], keys: request.keyInfo ?? []) { EmptyView() } suffix: { EmptyView() }
         }
     }
 
@@ -965,6 +1172,13 @@ struct AuthorizationView: View {
                     HStack(spacing: 0) {
                         if let location = model.rows[i].first(where: \.isLocation) {
                             render(location) // Old v1 captures also have a "running in" literal.
+                        } else if let j = model.rows[i].firstIndex(where: { if case .secrets = $0 { return true }; return false }),
+                                  case .secrets(let names) = model.rows[i][j] {
+                            SecretSentence(names: names, info: request.secretInfo ?? [], keys: request.keyInfo ?? []) {
+                                HStack(spacing: 0) { ForEach(0..<j, id: \.self) { k in render(model.rows[i][k]) } }
+                            } suffix: {
+                                HStack(spacing: 0) { ForEach((j + 1)..<model.rows[i].count, id: \.self) { k in render(model.rows[i][k]) } }
+                            }
                         } else {
                             ForEach(model.rows[i].indices, id: \.self) { j in render(model.rows[i][j]) }
                         }
@@ -1056,7 +1270,7 @@ struct AuthorizationView: View {
         static let contentInset: CGFloat = 44
         static let headerIconSpacing: CGFloat = 10
         static let iconToInfoSpacing: CGFloat = 24
-        static let infoBoxVertical: CGFloat = beforeLocation + 4
+        static let infoBoxInset: CGFloat = beforeLocation + 4
         static let wordGap: CGFloat = 3
         static let beforeAction: CGFloat = 4
         static let beforeLocation: CGFloat = 14
@@ -1075,7 +1289,7 @@ struct AuthorizationView: View {
                 }
                 GroupBox {
                     permission.font(.title3).multilineTextAlignment(.center)
-                        .padding(.vertical, PromptPadding.infoBoxVertical)
+                        .padding(PromptPadding.infoBoxInset)
                         .frame(maxWidth: .infinity)
                 }
                 .fixedSize(horizontal: false, vertical: true)

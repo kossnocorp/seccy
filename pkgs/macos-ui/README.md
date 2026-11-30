@@ -24,6 +24,12 @@ an authentication context or approval.
 The working-directory row abbreviates only the current user's home path. Touch
 ID uses the existing stable native control, scaled down beside the footer label.
 
+For managed secret requests, click a name to inspect the source config reported
+by the CLI, the SHA-256 fingerprint of the encrypted definition, and the
+recipient key fingerprints (with configured aliases when available). Use the
+list button to browse all requested secrets. When the two-line preview
+overflows, its count badge and ellipsis open that list directly.
+
 The default remains Apple's built-in authentication window and the original
 plain-text reason. To opt in, add this to `~/.config/seccy/config.toml` (or the
 corresponding `$XDG_CONFIG_HOME/seccy/config.toml`), then restart the agent:

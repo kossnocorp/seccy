@@ -4659,8 +4659,8 @@ let sharedCopyJSON = #"""
     "secrets": {
       "appPid": 4000,
       "content": {
-        "body": "The process chain Terminal → fnox wants to use the work key to decrypt secrets GITHUB_TOKEN, DATABASE_URL.",
-        "title": "Decrypt secrets GITHUB_TOKEN, DATABASE_URL?",
+        "body": "The process chain Terminal → fnox wants to use the work key to decrypt secrets GITHUB_TOKEN, DATABASE_URL, CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN, DEPLOY_TOKEN.",
+        "title": "Decrypt secrets GITHUB_TOKEN, DATABASE_URL, CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN, DEPLOY_TOKEN?",
         "warning": false
       },
       "diagnostics": "{\n  \"executable\": \"/opt/homebrew/bin/fnox\",\n  \"peer_pid\": 4218,\n  \"signing\": null,\n  \"source\": \"synthetic gallery fixture\"\n}",
@@ -4689,11 +4689,11 @@ let sharedCopyJSON = #"""
         ],
         "requestTitle": "Secret decryption request",
         "target": "data_object",
-        "title": "Decrypt secrets GITHUB_TOKEN, DATABASE_URL?"
+        "title": "Decrypt secrets GITHUB_TOKEN, DATABASE_URL, CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN, DEPLOY_TOKEN?"
       },
       "key": "work",
       "notification": {
-        "body": "Secrets GITHUB_TOKEN, DATABASE_URL decrypted.\n\nThe process chain Terminal → fnox used the work key to decrypt secrets GITHUB_TOKEN, DATABASE_URL.",
+        "body": "Secrets GITHUB_TOKEN, DATABASE_URL, CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN, DEPLOY_TOKEN decrypted.\n\nThe process chain Terminal → fnox used the work key to decrypt secrets GITHUB_TOKEN, DATABASE_URL, CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN, DEPLOY_TOKEN.",
         "title": "seccy: secret decrypted"
       },
       "pid": 4218,
@@ -4750,7 +4750,10 @@ let sharedCopyJSON = #"""
               "kind": "secrets",
               "value": [
                 "GITHUB_TOKEN",
-                "DATABASE_URL"
+                "DATABASE_URL",
+                "CLOUDFLARE_ACCOUNT_ID",
+                "CLOUDFLARE_API_TOKEN",
+                "DEPLOY_TOKEN"
               ]
             },
             {
@@ -4776,8 +4779,8 @@ let sharedCopyJSON = #"""
       },
       "previewCopy": {
         "content": {
-          "body": "The process chain Terminal → fnox wants to use the seccy-key key to decrypt secrets GITHUB_TOKEN, DATABASE_URL.",
-          "title": "Decrypt secrets GITHUB_TOKEN, DATABASE_URL?",
+          "body": "The process chain Terminal → fnox wants to use the seccy-key key to decrypt secrets GITHUB_TOKEN, DATABASE_URL, CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN, DEPLOY_TOKEN.",
+          "title": "Decrypt secrets GITHUB_TOKEN, DATABASE_URL, CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN, DEPLOY_TOKEN?",
           "warning": false
         },
         "header": {
@@ -4803,10 +4806,10 @@ let sharedCopyJSON = #"""
           ],
           "requestTitle": "Secret decryption request",
           "target": "data_object",
-          "title": "Decrypt secrets GITHUB_TOKEN, DATABASE_URL?"
+          "title": "Decrypt secrets GITHUB_TOKEN, DATABASE_URL, CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN, DEPLOY_TOKEN?"
         },
         "notification": {
-          "body": "Secrets GITHUB_TOKEN, DATABASE_URL decrypted.\n\nThe process chain Terminal → fnox used the seccy-key key to decrypt secrets GITHUB_TOKEN, DATABASE_URL.",
+          "body": "Secrets GITHUB_TOKEN, DATABASE_URL, CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN, DEPLOY_TOKEN decrypted.\n\nThe process chain Terminal → fnox used the seccy-key key to decrypt secrets GITHUB_TOKEN, DATABASE_URL, CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN, DEPLOY_TOKEN.",
           "title": "seccy: secret decrypted"
         }
       },
@@ -4842,6 +4845,48 @@ let sharedCopyJSON = #"""
           "pidLabel": "PID 4000",
           "startMicroseconds": 0,
           "startSeconds": 0
+        }
+      ],
+      "secretInfo": [
+        {
+          "fingerprint": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+          "name": "GITHUB_TOKEN",
+          "recipients": {
+            "SHA256:KvdQ3vU2Tji0YtGYnGQeG79n6Cj4n94JUu6cN0aR1wk": "work"
+          },
+          "source": "/Users/example/code/seccy/seccy.toml"
+        },
+        {
+          "fingerprint": "sha256:0000000000000000000000000000000000000000000000000000000000000002",
+          "name": "DATABASE_URL",
+          "recipients": {
+            "SHA256:KvdQ3vU2Tji0YtGYnGQeG79n6Cj4n94JUu6cN0aR1wk": "work"
+          },
+          "source": "/Users/example/code/seccy/seccy.toml"
+        },
+        {
+          "fingerprint": "sha256:0000000000000000000000000000000000000000000000000000000000000003",
+          "name": "CLOUDFLARE_ACCOUNT_ID",
+          "recipients": {
+            "SHA256:KvdQ3vU2Tji0YtGYnGQeG79n6Cj4n94JUu6cN0aR1wk": "work"
+          },
+          "source": "/Users/example/code/seccy/seccy.toml"
+        },
+        {
+          "fingerprint": "sha256:0000000000000000000000000000000000000000000000000000000000000004",
+          "name": "CLOUDFLARE_API_TOKEN",
+          "recipients": {
+            "SHA256:KvdQ3vU2Tji0YtGYnGQeG79n6Cj4n94JUu6cN0aR1wk": "work"
+          },
+          "source": "/Users/example/code/seccy/seccy.toml"
+        },
+        {
+          "fingerprint": "sha256:0000000000000000000000000000000000000000000000000000000000000005",
+          "name": "DEPLOY_TOKEN",
+          "recipients": {
+            "SHA256:KvdQ3vU2Tji0YtGYnGQeG79n6Cj4n94JUu6cN0aR1wk": "work"
+          },
+          "source": "/Users/example/code/seccy/seccy.toml"
         }
       ],
       "workingDirectory": "~/code/seccy"
@@ -5302,11 +5347,17 @@ let sharedCopyJSON = #"""
     "ui-process": "REQUESTING PROCESS",
     "ui-process-chain": "Process chain",
     "ui-process-diagnostics": "Full process snapshot",
+    "ui-recipient-key": "Recipient key",
     "ui-request-details": "Request details",
     "ui-request-diagnostics": "Request and signing payload",
     "ui-request-only": "Approval applies to this request only.",
     "ui-retry": "Retry Touch ID",
+    "ui-secret-fingerprint": "Fingerprint",
     "ui-secret-list": "Requested secrets",
+    "ui-secret-next": "Next secret",
+    "ui-secret-previous": "Previous secret",
+    "ui-secret-source": "Source",
+    "ui-secret-unavailable": "Not recorded in this request.",
     "ui-state-authenticating": "Touch ID",
     "ui-state-cancelled": "Cancelled",
     "ui-state-failure": "Failed",

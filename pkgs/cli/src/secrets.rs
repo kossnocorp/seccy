@@ -103,6 +103,26 @@ pub fn request(
     Ok(response)
 }
 
+#[cfg(target_os = "macos")]
+fn secret_info(
+    envelope: &seccy_core::envelope::Envelope,
+    encoded: &str,
+    source: Option<String>,
+    aliases: &std::collections::BTreeMap<String, String>,
+) -> seccy_macos::SecretInfo {
+    use sha2::{Digest, Sha256};
+    seccy_macos::SecretInfo {
+        name: envelope.name.clone(),
+        source,
+        fingerprint: format!("sha256:{:x}", Sha256::digest(encoded)),
+        recipients: envelope
+            .wrapped
+            .keys()
+            .map(|fp| (fp.clone(), aliases.get(fp).cloned()))
+            .collect(),
+    }
+}
+
 pub fn serve(
     mut stream: UnixStream,
     keys: &super::inventory::Cached,
@@ -135,6 +155,9 @@ pub fn serve(
                 struct Managed {
                     name: String,
                     value: String,
+                    source: Option<String>,
+                    #[serde(default)]
+                    aliases: std::collections::BTreeMap<String, String>,
                 }
                 let value = request.value.context("missing ciphertext")?;
                 let managed: Managed = serde_json::from_str(&value)
@@ -164,7 +187,12 @@ pub fn serve(
                     identity,
                     wrapped,
                     &caller,
-                    Some(&managed.name),
+                    Some(&secret_info(
+                        &envelope,
+                        &managed.value,
+                        managed.source,
+                        &managed.aliases,
+                    )),
                 )?);
                 let plaintext = envelope.decrypt(&file_key)?;
                 Ok(json!({"ok": true, "value_base64": STANDARD.encode(&*plaintext)}))
@@ -178,6 +206,9 @@ pub fn serve(
                     key: String,
                     name: String,
                     value: String,
+                    source: Option<String>,
+                    #[serde(default)]
+                    aliases: std::collections::BTreeMap<String, String>,
                 }
                 let entries: Vec<Entry> =
                     serde_json::from_str(&request.value.context("missing ciphertext")?)
@@ -203,7 +234,13 @@ pub fn serve(
                         envelope.wrapped.contains_key(&identity.fingerprint),
                         "key is not a recipient"
                     );
-                    prepared.push((identity, envelope));
+                    let info = secret_info(
+                        &envelope,
+                        &entry.value,
+                        entry.source.clone(),
+                        &entry.aliases,
+                    );
+                    prepared.push((identity, envelope, info));
                 }
                 let caller = platform::caller(&stream)?;
                 ensure!(caller.pid == connected.pid, "socket peer changed");
@@ -216,18 +253,17 @@ pub fn serve(
                 }
                 let items: Vec<_> = prepared
                     .iter()
-                    .zip(&entries)
-                    .map(|((identity, envelope), entry)| {
+                    .map(|(identity, envelope, info)| {
                         (
                             *identity,
                             envelope.wrapped[&identity.fingerprint].as_str(),
-                            entry.name.as_str(),
+                            info,
                         )
                     })
                     .collect();
                 let file_keys = seccy_macos::SecureEnclave.decrypt_secrets(&items, &caller)?;
                 let mut values = zeroize::Zeroizing::new(Vec::<String>::new());
-                for ((_, envelope), key) in prepared.iter().zip(file_keys) {
+                for ((_, envelope, _), key) in prepared.iter().zip(file_keys) {
                     values.push(STANDARD.encode(&*envelope.decrypt(&key)?));
                 }
                 Ok(json!({"ok": true, "values_base64": &*values}))

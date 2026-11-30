@@ -39,17 +39,18 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup
-      - name: Import signing certificate, profile, and notarization credentials
+      - name: Import signing certificate and notarization credentials
         run: bash scripts/macos-ci.sh
         env:
           SECCY_CERTIFICATE_BASE64: ${{ secrets.SECCY_CERTIFICATE_BASE64 }}
           SECCY_CERTIFICATE_PASSWORD: ${{ secrets.SECCY_CERTIFICATE_PASSWORD }}
-          SECCY_PROFILE_BASE64: ${{ secrets.SECCY_PROFILE_BASE64 }}
           SECCY_APPLE_ID: ${{ secrets.SECCY_APPLE_ID }}
           SECCY_TEAM_ID: ${{ vars.SECCY_TEAM_ID }}
           SECCY_APPLE_PASSWORD: ${{ secrets.SECCY_APPLE_PASSWORD }}
       - name: Build, sign, notarize, staple, and verify Gatekeeper
         run: mise run build:archive
+        env:
+          SECCY_PROFILE_BASE64: ${{ secrets.SECCY_PROFILE_BASE64 }}
       - uses: actions/upload-artifact@v7
         with:
           name: seccy-macos-${{ matrix.arch }}

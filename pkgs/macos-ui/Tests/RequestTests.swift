@@ -4,6 +4,21 @@ import LocalAuthentication
 import LocalAuthenticationEmbeddedUI
 @testable import SeccyUI
 
+final class SecretPreviewTests: XCTestCase {
+    func testNamesShareTheSentenceAndWrapIntoTheFullSecondLine() {
+        let names = ["VERY_SECRET", "VERY_SECRET2", "VERY_SECRET3"]
+        let wide = SecretPreview.lines(names, width: 800, prefix: 150, suffix: 12)
+        XCTAssertEqual(wide.map(\.indices), [0..<3])
+        let first = ceil(("VERY_SECRET," as NSString).size(withAttributes: [.font: SecretPreview.font]).width)
+        let wrapped = SecretPreview.lines(names, width: 360, prefix: 360 - first - 8, suffix: 12)
+        XCTAssertEqual(wrapped.map(\.indices), [0..<1, 1..<3])
+        XCTAssertFalse(wrapped.contains(where: \.fade))
+        let overflow = SecretPreview.lines(names + Array(repeating: "ANOTHER_SECRET", count: 8),
+                                           width: 360, prefix: 360 - first - 8, suffix: 12)
+        XCTAssertEqual(overflow.map(\.fade), [false, true])
+    }
+}
+
 private final class TestBiometricContext: LAContext {
     var evaluations = 0
     var invalidated = false
@@ -172,7 +187,11 @@ final class RequestTests: XCTestCase {
         XCTAssertEqual(prompt.version, 1)
         XCTAssertEqual(prompt.title, "Decrypt secrets?")
         let nodes = prompt.rows.flatMap { $0 }
-        XCTAssertTrue(nodes.contains { if case .secrets(let names) = $0 { return names == ["GITHUB_TOKEN", "DATABASE_URL"] }; return false })
+        let details = try XCTUnwrap(replay.secretInfo)
+        XCTAssertEqual(details.count, 5)
+        XCTAssertEqual(details.first?.source, "/Users/example/code/seccy/seccy.toml")
+        XCTAssertEqual(details.first?.recipients.values.compactMap { $0 }, ["work"])
+        XCTAssertTrue(nodes.contains { if case .secrets(let names) = $0 { return names == details.map(\.name) }; return false })
         XCTAssertTrue(nodes.contains { if case .keys(let names) = $0 { return names == ["demo"] }; return false })
         XCTAssertTrue(nodes.contains { if case .directory(let path) = $0 { return path == "/example" }; return false })
     }

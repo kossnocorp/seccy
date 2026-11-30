@@ -477,7 +477,15 @@ pub fn swift_source() -> String {
         (
             "secrets",
             Operation::Secrets {
-                names: vec!["GITHUB_TOKEN".into(), "DATABASE_URL".into()],
+                names: [
+                    "GITHUB_TOKEN",
+                    "DATABASE_URL",
+                    "CLOUDFLARE_ACCOUNT_ID",
+                    "CLOUDFLARE_API_TOKEN",
+                    "DEPLOY_TOKEN",
+                ]
+                .map(String::from)
+                .to_vec(),
             },
             "Terminal → fnox".into(),
             "work",
@@ -568,6 +576,19 @@ pub fn swift_source() -> String {
             ],
             "fingerprint": "SHA256:KvdQ3vU2Tji0YtGYnGQeG79n6Cj4n94JUu6cN0aR1wk"
         });
+        if let Operation::Secrets { names } = &activity.operation {
+            fixture["secretInfo"] = names
+                .iter()
+                .enumerate()
+                .map(|(i, name)| {
+                    serde_json::json!({
+                        "name": name, "source": "/Users/example/code/seccy/seccy.toml",
+                        "fingerprint": format!("sha256:{:064x}", i + 1),
+                        "recipients": {"SHA256:KvdQ3vU2Tji0YtGYnGQeG79n6Cj4n94JUu6cN0aR1wk": "work"}
+                    })
+                })
+                .collect();
+        }
         fixture["presentation"] =
             serde_json::to_value(gallery_prompt(&activity, &fixture)).unwrap();
         fixtures.insert(id.to_owned(), fixture);

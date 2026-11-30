@@ -3,22 +3,15 @@
 set -euo pipefail
 
 : "${SECCY_SIGNING_IDENTITY:?SECCY_SIGNING_IDENTITY must be set}"
+: "${SECCY_PROFILE_BASE64:?SECCY_PROFILE_BASE64 must be set}"
 bundle_id=${SECCY_BUNDLE_ID-fyi.seccy.cli}
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 
 umask 077
 temporary=$(mktemp -d "${TMPDIR:-/tmp}/seccy-package.XXXXXX")
 trap 'rm -rf "$temporary"' EXIT
-if [[ -n ${SECCY_PROFILE:-} ]]; then
-	profile_path=$SECCY_PROFILE
-	if [[ $profile_path == '~/'* ]]; then
-		profile_path="$HOME/${profile_path:2}"
-	fi
-else
-	: "${SECCY_PROFILE_BASE64:?Set SECCY_PROFILE to a file or provide SECCY_PROFILE_BASE64 (for example through fnox exec)}"
-	profile_path="$temporary/seccy.provisionprofile"
-	printf '%s' "$SECCY_PROFILE_BASE64" | base64 --decode >"$profile_path"
-fi
+profile_path="$temporary/seccy.provisionprofile"
+printf '%s' "$SECCY_PROFILE_BASE64" | base64 --decode >"$profile_path"
 profile="$temporary/profile.plist"
 security cms -D -i "$profile_path" >"$profile"
 

@@ -225,7 +225,18 @@ fn public_only_set_list_query_and_binary_get() {
         .output()
         .unwrap());
     assert_eq!(result["value_base64"], B64.encode(bytes));
-    server.join().unwrap();
+    let requests = server.join().unwrap();
+    let entry: Value = serde_json::from_str(requests[0]["value"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        Path::new(entry["source"].as_str().unwrap())
+            .canonicalize()
+            .unwrap(),
+        dir.join("seccy.toml").canonicalize().unwrap()
+    );
+    assert_eq!(
+        entry["aliases"][envelope::fingerprint(&public).unwrap()],
+        "mac"
+    );
     let logs = fs::read_to_string(dir.join("state/seccy/logs/seccy.jsonl")).unwrap();
     assert!(!logs.contains("do-not-log-this"));
     assert!(!logs.contains(&B64.encode(bytes)));
@@ -271,6 +282,7 @@ fn exec_selection_all_arguments_exit_status_and_auth_failure() {
     let entries: Value = serde_json::from_str(requests[0]["value"].as_str().unwrap()).unwrap();
     assert_eq!(entries[0]["name"], "FIRST");
     assert_eq!(entries[1]["name"], "SECOND");
+    assert_eq!(entries[1]["aliases"][identity().fingerprint], "mac");
     for responses in [
         vec![Ok(b"a".to_vec()), Err("cancelled")],
         vec![Ok(b"a".to_vec()), Ok(b"invalid\0value".to_vec())],
