@@ -305,6 +305,7 @@ enum ProcessIconResolver {
             return process.capturedIconPNG.flatMap(NSImage.init(data:)) ?? fallback
         }
         let name = process.executable.flatMap(basename) ?? process.name
+        if let icon = binaryIcon(name) { return icon }
         if matches(process),
            let icon = NSRunningApplication(processIdentifier: process.pid)?.icon,
            matches(process) {
@@ -317,7 +318,16 @@ enum ProcessIconResolver {
     }
 
     static func resolve(_ command: PlannedCommand) -> NSImage {
-        fileIcon(command.candidate, name: command.argv.first.flatMap(basename))
+        let name = command.argv.first.flatMap(basename)
+        return binaryIcon(command.candidate.flatMap(basename) ?? name) ?? fileIcon(command.candidate, name: name)
+    }
+
+    private static func binaryIcon(_ name: String?) -> NSImage? {
+        switch name {
+        case "git": return Copy.icon("git-executable", size: 128)
+        case "herdr": return Copy.icon("herdr", size: 128)
+        default: return nil
+        }
     }
 
     private static func basename(_ path: String) -> String? {
@@ -1428,7 +1438,7 @@ struct AuthorizationView: View {
         .frame(height: 90)
         .accessibilityHidden(true)
         .task(id: application.id) {
-            appIcon = application.isGit ? Copy.icon("git") : ProcessIconResolver.resolve(application)
+            appIcon = ProcessIconResolver.resolve(application)
         }
         .task(id: origin?.id) { originIcon = origin.map(ProcessIconResolver.resolve) }
     }

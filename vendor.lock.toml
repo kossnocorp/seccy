@@ -30,6 +30,14 @@ hash = "sha256:d057a46d414f4edcb7edf96976ef7b91c2b347a990e99685e48d38de737967b0"
 source = "https://cdn.jsdelivr.net/gh/devicons/devicon@latest/icons/gitlab/gitlab-original.svg"
 path = "vendor/@http/https__cdn.jsdelivr.net/gh/devicons/devicon@latest/icons/gitlab/gitlab-original.svg"
 
+[files."http:https://raw.githubusercontent.com/herdrdev/herdr-app/refs/heads/master/assets/icons/herdr-ui-icon-clean.svg"]
+direct = true
+version = "sha256:8408cbea998f7f4260052f7605869aaa9de2997824ae67773d2069a26aa672f7"
+revision = "https://raw.githubusercontent.com/herdrdev/herdr-app/refs/heads/master/assets/icons/herdr-ui-icon-clean.svg"
+hash = "sha256:8408cbea998f7f4260052f7605869aaa9de2997824ae67773d2069a26aa672f7"
+source = "https://raw.githubusercontent.com/herdrdev/herdr-app/refs/heads/master/assets/icons/herdr-ui-icon-clean.svg"
+path = "vendor/@http/https__raw.githubusercontent.com/herdrdev/herdr-app/refs/heads/master/assets/icons/herdr-ui-icon-clean.svg"
+
 [files."http:https://raw.githubusercontent.com/marella/material-design-icons/refs/heads/main/svg/filled/cloud_download.svg"]
 direct = true
 version = "sha256:0d135ed8c43568ebc7ab8f2f307dd374092cb4d0ff7f183c5f6f31daf5be89d2"

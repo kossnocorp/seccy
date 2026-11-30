@@ -643,6 +643,16 @@ pub fn swift_source() -> String {
     let icons = BTreeMap::from([
         ("exec", include_str!("../../../assets/icon-exec.svg")),
         (
+            "git-executable",
+            include_str!("../../../assets/icon-git.svg"),
+        ),
+        (
+            "herdr",
+            include_str!(
+                "../../../vendor/@http/https__raw.githubusercontent.com/herdrdev/herdr-app/refs/heads/master/assets/icons/herdr-ui-icon-clean.svg"
+            ),
+        ),
+        (
             "sell",
             include_str!(
                 "../../../vendor/@http/https__raw.githubusercontent.com/marella/material-design-icons/refs/heads/main/svg/filled/sell.svg"

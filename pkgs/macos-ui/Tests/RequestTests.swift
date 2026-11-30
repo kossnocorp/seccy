@@ -5,6 +5,22 @@ import LocalAuthenticationEmbeddedUI
 @testable import SeccyUI
 
 final class ExecutableArtworkTests: XCTestCase {
+    func testGitAndHerdrArtworkFollowsTheBinaryForProcessesAndPlannedCommands() throws {
+        for (name, asset) in [("git", "git-executable"), ("herdr", "herdr")] {
+            let expected = try XCTUnwrap(RequestCapture.png(Copy.icon(asset, size: 128)))
+            let path = "/example/bin/\(name)"
+            let process = ProcessPresentation(pid: 0, pidLabel: "", name: "Terminal", executable: path,
+                startSeconds: 0, startMicroseconds: 0, bundlePaths: ["/System/Applications/Utilities/Terminal.app"])
+            XCTAssertEqual(RequestCapture.png(ProcessIconResolver.resolve(process)), expected)
+            for candidate in [path, nil] {
+                let command = PlannedCommand(argv: [path, "status"], candidate: candidate)
+                XCTAssertEqual(RequestCapture.png(ProcessIconResolver.resolve(command)), expected)
+            }
+            let other = PlannedCommand(argv: ["\(name)-helper"], candidate: nil)
+            XCTAssertNotEqual(RequestCapture.png(ProcessIconResolver.resolve(other)), expected)
+        }
+    }
+
     func testGenericFileAndUnlocatedCommandUseTheInvokedName() {
         let known = PlannedCommand(argv: ["./echo", "hello"], candidate: "/bin/echo")
         let missing = PlannedCommand(argv: ["echo"], candidate: nil)
