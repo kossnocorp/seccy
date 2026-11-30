@@ -114,8 +114,8 @@ but cannot be provisioned or used, including with `preview = true`.
 
 | Kind | Current availability |
 | --- | --- |
-| `secure-enclave` | macOS; SSH authentication/signing and managed secrets |
-| `tpm-fido2-hmac` | Existing Linux TPM/FIDO2-HMAC backend; SSH signing/authentication |
+| [`secure-enclave`](providers/secure-enclave.md) | macOS; SSH authentication/signing, legacy decryption and managed secrets |
+| [`tpm-fido2-hmac`](providers/tpm-fido2-hmac.md) | Linux; SSH authentication/signing and legacy decryption |
 | `tpm-fido2-broker`, `tpm-piv` | Planned |
 | `tpm-fido2-preview-sign`, `fido2-preview-sign` | Planned; also require preview opt-in |
 | `fido2-ssh`, `piv`, `openpgp` | Planned |
