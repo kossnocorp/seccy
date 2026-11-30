@@ -182,7 +182,11 @@ A hardware smoke test remains necessary: run the signed bundled agent, initiate 
 real signing/decryption request, cancel it and verify denial, then initiate another
 and use Touch ID. Confirm exactly one embedded biometric prompt, successful key
 use, and a fresh prompt on the next request. Also check window-close cancellation
-and light/dark changes. Automated tests do not claim to validate Secure Enclave
+and light/dark changes. While the prompt is open, switch away and return by
+clicking blank space, the Touch ID label, or the widget itself. Repeat with
+⌘‑Tab. Touch ID should work on the first return each time, without opening a
+popover or clicking Retry. Seccy should leave the app switcher after dismissal.
+Automated tests do not claim to validate Secure Enclave
 or biometric hardware behavior.
 
 ## Native notifications

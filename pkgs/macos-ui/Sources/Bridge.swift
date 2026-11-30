@@ -51,11 +51,19 @@ final class AuthorizationWindow: NSWindow {
     override func sendEvent(_ event: NSEvent) {
         if event.type == .keyDown, event.keyCode == 53, let denyAction {
             denyAction()
-        } else if event.type == .leftMouseDown, canDrag(at: event.locationInWindow) {
-            performDrag(with: event)
-        } else {
-            super.sendEvent(event)
+            return
         }
+        if event.type == .leftMouseDown {
+            // Background clicks can go straight to performDrag, bypassing
+            // AppKit's normal click-to-focus path for controls.
+            if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
+            if !isKeyWindow { makeKeyAndOrderFront(nil) }
+            if canDrag(at: event.locationInWindow) {
+                performDrag(with: event)
+                return
+            }
+        }
+        super.sendEvent(event)
     }
 }
 
@@ -168,6 +176,7 @@ final class PromptController: NSObject, ObservableObject, NSWindowDelegate {
     private var window: NSWindow!
     private var session = AuthorizationSession()
     private var pending = false
+    private var lostFocusDuringAttempt = false
     private var mountedContext: ObjectIdentifier?
     private let makeContext: () -> LAContext
     private let focused: (() -> Bool)?
@@ -183,7 +192,13 @@ final class PromptController: NSObject, ObservableObject, NSWindowDelegate {
         super.init()
         activationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
-        ) { [weak self] _ in self?.scheduleAuthentication() }
+        ) { [weak self] _ in
+            guard let self else { return }
+            if NSApp.keyWindow == nil, let window = self.window, window.isVisible {
+                window.makeKeyAndOrderFront(nil)
+            }
+            self.scheduleAuthentication()
+        }
     }
 
     deinit {
@@ -205,12 +220,17 @@ final class PromptController: NSObject, ObservableObject, NSWindowDelegate {
         window = makeAuthorizationWindow(content)
         window.delegate = self
         authenticate()
+        NSApp.setActivationPolicy(.regular)
         showAuthorizationWindow(window)
         DispatchQueue.main.asyncAfter(deadline: .now() + 120) { [weak self] in self?.cancel() }
     }
 
     func authenticate() {
         guard !session.finished, state != .authenticating else { return }
+        prepareAuthentication()
+    }
+
+    private func prepareAuthentication() {
         context?.invalidate()
         let fresh = makeContext()
         fresh.touchIDAuthenticationAllowableReuseDuration = 0
@@ -230,6 +250,7 @@ final class PromptController: NSObject, ObservableObject, NSWindowDelegate {
     }
 
     func windowDidBecomeKey(_ notification: Notification) { scheduleAuthentication() }
+    func windowDidResignKey(_ notification: Notification) { lostFocusDuringAttempt = true }
 
     private func scheduleAuthentication() {
         DispatchQueue.main.async { [weak self] in self?.evaluatePendingAuthentication() }
@@ -246,12 +267,23 @@ final class PromptController: NSObject, ObservableObject, NSWindowDelegate {
             return
         }
         guard let current = session.beginAttempt() else { return }
+        lostFocusDuringAttempt = false
         UITrace.event("prompt.evaluate", ["context": UITrace.id(context)])
         context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: request.title) { [weak self] success, error in
             DispatchQueue.main.async {
                 guard let self = self, self.session.acceptResult(current, success: success) else { return }
                 UITrace.event("prompt.reply", ["success": String(success), "code": String((error as NSError?)?.code ?? 0)])
-                if success { self.finish() } else { self.state = .failure }
+                if success {
+                    self.finish()
+                } else if let interruption = error as? LAError,
+                          interruption.code == .systemCancel || interruption.code == .notInteractive,
+                          self.lostFocusDuringAttempt || !self.isFocused {
+                    // The reply may arrive after the user has already returned.
+                    // Remount a fresh widget; evaluation still waits for focus.
+                    self.prepareAuthentication()
+                } else {
+                    self.state = .failure
+                }
             }
         }
     }
@@ -268,6 +300,7 @@ final class PromptController: NSObject, ObservableObject, NSWindowDelegate {
         let callback = completion
         completion = nil
         let result = session.approved ? context : nil
+        let hadWindow = window != nil
         window?.delegate = nil
         window?.orderOut(nil)
         window?.contentViewController = nil
@@ -276,10 +309,11 @@ final class PromptController: NSObject, ObservableObject, NSWindowDelegate {
         // Closing our last prompt doesn't relinquish application activation.
         // Return to the app the user was typing in, but don't steal focus back
         // if they switched apps while the authorization was pending.
-        if NSApp.isActive,
-           !NSApp.windows.contains(where: { $0 is AuthorizationWindow && $0.isVisible }),
-           let previousApplication = previousApplication, !previousApplication.isTerminated {
-            previousApplication.activate(options: [])
+        if hadWindow, !NSApp.windows.contains(where: { $0 is AuthorizationWindow && $0.isVisible }) {
+            if NSApp.isActive, let previousApplication = previousApplication, !previousApplication.isTerminated {
+                previousApplication.activate(options: [])
+            }
+            NSApp.setActivationPolicy(.accessory)
         }
         previousApplication = nil
         callback?(result)

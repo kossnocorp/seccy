@@ -72,8 +72,10 @@ final class PromptActivationTests: XCTestCase {
             XCTAssertNil(result)
             completions += 1
         }
+        XCTAssertEqual(NSApp.activationPolicy(), .regular)
         wait(for: [evaluated], timeout: 5)
         controller.cancel()
+        XCTAssertEqual(NSApp.activationPolicy(), .accessory)
         context.reply?(true, nil)
         controller.cancel()
         flushMainQueue()
@@ -126,6 +128,46 @@ final class PromptActivationTests: XCTestCase {
         controller.fingerprintAppeared(retry)
         flushMainQueue()
         XCTAssertEqual(retry.evaluations, 1)
+    }
+
+    func testInterruptedEvaluationResumesExactlyOnceAcrossRepeatedFocusChanges() throws {
+        var focused = true
+        let controller = PromptController(request: .signing, makeContext: { TestBiometricContext() },
+                                          focused: { focused })
+        defer { controller.cancel() }
+        controller.authenticate()
+        var context = try XCTUnwrap(controller.context as? TestBiometricContext)
+        controller.fingerprintAppeared(context)
+        flushMainQueue()
+        for replyAfterReturn in [false, true] {
+            XCTAssertEqual(context.evaluations, 1)
+            focused = false
+            controller.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
+            if replyAfterReturn {
+                focused = true
+                controller.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification))
+                flushMainQueue()
+                XCTAssertTrue(controller.context === context, "Keep an ongoing evaluation on refocus")
+            }
+            context.reply?(false, LAError(.systemCancel))
+            flushMainQueue()
+            XCTAssertTrue(context.invalidated)
+            context.reply?(true, nil) // A stale success must not complete the prompt.
+            context = try XCTUnwrap(controller.context as? TestBiometricContext)
+            controller.fingerprintAppeared(context)
+            flushMainQueue()
+            XCTAssertEqual(context.evaluations, focused ? 1 : 0)
+            focused = true
+            controller.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification))
+            flushMainQueue()
+        }
+        XCTAssertEqual(context.evaluations, 1)
+        controller.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
+        context.reply?(false, LAError(.authenticationFailed))
+        controller.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification))
+        flushMainQueue()
+        XCTAssertEqual(controller.state, .failure)
+        XCTAssertTrue(controller.context === context, "A biometric failure still requires an explicit retry")
     }
 
     func testFocusedPromptWaitsForWidgetAndCancellationPreventsPendingStart() {
