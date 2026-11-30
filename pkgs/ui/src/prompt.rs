@@ -15,6 +15,19 @@ pub struct HostedRepository {
 }
 
 #[derive(Clone, Debug, Serialize)]
+pub struct PlannedCommand {
+    pub argv: Vec<String>,
+    pub candidate: Option<String>,
+    pub bindings: Vec<SecretBinding>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct SecretBinding {
+    pub source: String,
+    pub destination: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
 #[serde(tag = "kind", content = "value", rename_all = "camelCase")]
 pub enum Node {
     Text(String),
@@ -27,6 +40,7 @@ pub enum Node {
     Keys(Vec<String>),
     Action(String),
     Secrets(Vec<String>),
+    Command(PlannedCommand),
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -70,6 +84,16 @@ impl Prompt {
         processes: Vec<ProcessRef>,
         directory: Option<&str>,
         keys: &[String],
+    ) -> Self {
+        Self::with_command(operation, processes, directory, keys, None)
+    }
+
+    pub fn with_command(
+        operation: &Operation,
+        processes: Vec<ProcessRef>,
+        directory: Option<&str>,
+        keys: &[String],
+        command: Option<PlannedCommand>,
     ) -> Self {
         let mut rows = vec![row(
             "prompt-chain",
@@ -135,13 +159,21 @@ impl Prompt {
             ("keys", Node::Keys(distinct)),
             ("action", Node::Action(action)),
         ];
+        let command = command.filter(|cmd| !secrets.is_empty() && !cmd.argv.is_empty());
         let sentence = if secrets.is_empty() {
             "prompt-use"
         } else {
             slots.push(("names", Node::Secrets(secrets)));
-            "prompt-decrypt"
+            if command.is_some() {
+                "prompt-decrypt-for"
+            } else {
+                "prompt-decrypt"
+            }
         };
         rows.push(row(sentence, &slots));
+        if let Some(cmd) = command {
+            rows.push(row("prompt-pass", &[("command", Node::Command(cmd))]));
+        }
         if let Some(dir) = directory.filter(|s| !s.is_empty()) {
             rows.push(vec![Node::Directory(dir.to_owned())]);
         }
@@ -193,6 +225,22 @@ impl Prompt {
                             }
                             labels.join(" ‹ ")
                         }
+                        Node::Command(cmd) => cmd
+                            .argv
+                            .iter()
+                            .map(|arg| {
+                                if !arg.is_empty()
+                                    && arg.bytes().all(|b| {
+                                        b.is_ascii_alphanumeric() || b"_./-:=+".contains(&b)
+                                    })
+                                {
+                                    arg.clone()
+                                } else {
+                                    format!("'{}'", display(arg).replace('\'', "'\\''"))
+                                }
+                            })
+                            .collect::<Vec<_>>()
+                            .join(" "),
                     })
                     .collect::<String>(),
             );

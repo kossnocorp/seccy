@@ -19,6 +19,26 @@ fn prompt(json: &str) -> Prompt {
 }
 
 #[test]
+fn pending_command_is_the_destination_not_an_observed_process() {
+    let f: Fixture =
+        serde_json::from_str(include_str!("fixtures/secret-exec-single.json")).unwrap();
+    let model = Prompt::with_command(
+        &f.operation,
+        f.processes,
+        Some(&f.directory),
+        &f.keys,
+        Some(seccy_ui::prompt::PlannedCommand {
+            argv: ["echo", "two words", "", "--"].map(str::to_owned).to_vec(),
+            candidate: Some("/bin/echo".into()),
+            bindings: vec![],
+        }),
+    );
+    let preview = model.text_preview();
+    assert!(preview.contains("Let seccy ‹ fish ‹ bash ‹ …\n"));
+    assert!(preview.contains("VERY_SECRET\nto pass to echo 'two words' '' --?\n"));
+}
+
+#[test]
 fn git_pull_ghostty_herdr() {
     let model = prompt(include_str!("fixtures/git-pull-ghostty-herdr.json"));
     insta::assert_ron_snapshot!(model, @r#"

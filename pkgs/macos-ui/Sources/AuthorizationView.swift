@@ -62,14 +62,52 @@ struct RepositoryLocation: Codable {
     let origin: Origin
 }
 
+struct SecretBinding: Codable {
+    let source: String
+    let destination: String?
+
+    var isRename: Bool { destination != nil && destination != source }
+
+    static func label(_ name: String, aliases: [String]) -> Text {
+        let source = Text(verbatim: AuthorizationRequest.display(name, limit: .max))
+        guard !aliases.isEmpty else { return source }
+        let connector = Text(verbatim: Copy.text("ui-binding-as")).foregroundColor(UIPalette.secondary)
+        let destinations = aliases.map { AuthorizationRequest.display($0, limit: .max) }.joined(separator: ", ")
+        return Text("\(source) \(connector) \(Text(verbatim: destinations))")
+    }
+}
+
+struct PlannedCommand: Codable {
+    let argv: [String]
+    let candidate: String?
+    var bindings: [SecretBinding]? = nil
+
+    func secretRows(_ names: [String]) -> [SecretBinding] {
+        let requested = Set(names)
+        let explicit = (bindings ?? []).filter { requested.contains($0.source) }
+        let covered = Set(explicit.map(\.source))
+        return explicit + names.filter { !covered.contains($0) }.map { SecretBinding(source: $0, destination: nil) }
+    }
+
+    var summary: String {
+        argv.map { arg in
+            if !arg.isEmpty, arg.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) ||
+                (48...57).contains($0) || "_./-:=+".utf8.contains($0) }) { return arg }
+            return "'" + AuthorizationRequest.display(arg, limit: .max)
+                .replacingOccurrences(of: "'", with: "'\\''") + "'"
+        }.joined(separator: " ")
+    }
+}
+
 enum PromptNode: Codable {
     case text(String), processes([PromptProcessRef]), directory(String), keys([String]), action(String), secrets([String])
     case repository(RepositoryLocation)
+    case command(PlannedCommand)
     var isLocation: Bool {
         switch self { case .directory, .repository: return true; default: return false }
     }
     private enum CodingKeys: CodingKey { case kind, value }
-    private enum Kind: String, Codable { case text, processes, directory, repository, keys, action, secrets }
+    private enum Kind: String, Codable { case text, processes, directory, repository, keys, action, secrets, command }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -81,6 +119,7 @@ enum PromptNode: Codable {
         case .keys: self = .keys(try c.decode([String].self, forKey: .value))
         case .action: self = .action(try c.decode(String.self, forKey: .value))
         case .secrets: self = .secrets(try c.decode([String].self, forKey: .value))
+        case .command: self = .command(try c.decode(PlannedCommand.self, forKey: .value))
         }
     }
 
@@ -98,6 +137,7 @@ enum PromptNode: Codable {
         case .keys(let v): try put(.keys, v)
         case .action(let v): try put(.action, v)
         case .secrets(let v): try put(.secrets, v)
+        case .command(let v): try put(.command, v)
         }
     }
 }
@@ -129,6 +169,14 @@ struct AuthorizationRequest: Codable {
     var keyInfo: [KeyInfo]? = nil
     var secretInfo: [SecretInfo]? = nil
     var ancestryInterruption: String? = nil
+    var commandIconPNG: Data? = nil
+
+    var plannedCommand: PlannedCommand? {
+        presentation?.rows.joined().compactMap {
+            if case .command(let command) = $0 { return command }
+            return nil
+        }.first
+    }
 
     var title: String { content.title }
     var body: String { content.body }
@@ -424,12 +472,13 @@ private struct InlineChipAppearance: ViewModifier {
     let hovered: Bool
     var presented = false
     var materialBackdrop = false
+    var horizontalInset: CGFloat = 4
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
         let animation: Animation? = reduceMotion ? nil : .easeInOut(duration: 0.16)
-        return content.padding(.horizontal, 4).padding(.vertical, 2)
+        return content.padding(.horizontal, horizontalInset).padding(.vertical, 2)
             .background(shape.fill(hovered ? UIPalette.chipFill : UIPalette.clear)
                 .animation(animation, value: hovered))
             .background { if materialBackdrop { shape.fill(UIPalette.badgeFill).background(.regularMaterial, in: shape) } }
@@ -442,6 +491,7 @@ private struct InlineChipAppearance: ViewModifier {
 private struct InlineInfoButton<Label: View, Panel: View>: View {
     let tooltip: String
     var materialBackdrop = false
+    var horizontalInset: CGFloat = 4
     @ViewBuilder var label: () -> Label
     @ViewBuilder var panel: () -> Panel
     @State private var hovered = false
@@ -449,7 +499,8 @@ private struct InlineInfoButton<Label: View, Panel: View>: View {
 
     var body: some View {
         Button { presented.toggle() } label: {
-            label().modifier(InlineChipAppearance(hovered: hovered, presented: presented, materialBackdrop: materialBackdrop))
+            label().modifier(InlineChipAppearance(hovered: hovered, presented: presented,
+                                                  materialBackdrop: materialBackdrop, horizontalInset: horizontalInset))
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
@@ -809,13 +860,15 @@ private struct SecretPanel: View {
     let names: [String]
     let info: [SecretInfo]
     let keys: [KeyInfo]
+    let bindings: [SecretBinding]
     @State private var selection: Int?
     @State private var listHeight: CGFloat = 277
 
-    init(names: [String], info: [SecretInfo], keys: [KeyInfo], initial: Int? = nil) {
+    init(names: [String], info: [SecretInfo], keys: [KeyInfo], bindings: [SecretBinding], initial: Int? = nil) {
         self.names = names
         self.info = info
         self.keys = keys
+        self.bindings = bindings
         _selection = State(initialValue: initial)
     }
 
@@ -852,7 +905,9 @@ private struct SecretPanel: View {
                         ForEach(names.indices, id: \.self) { i in
                             Button { selection = i } label: {
                                 HStack {
-                                    Text(verbatim: AuthorizationRequest.display(names[i], limit: Int.max))
+                                    SecretBinding.label(names[i], aliases: bindings.compactMap {
+                                        $0.source == names[i] && $0.isRename ? $0.destination : nil
+                                    })
                                         .font(.body.monospaced())
                                     Spacer()
                                     Image(systemName: "chevron.forward")
@@ -874,8 +929,13 @@ private struct SecretPanel: View {
                             Image(nsImage: Copy.icon("data_object", size: 20)).accessibilityHidden(true)
                             Text(verbatim: AuthorizationRequest.display(names[i], limit: Int.max)).font(.headline.monospaced())
                         }.popoverBlock()
-                        if let detail = info.first(where: { $0.name == names[i] }) {
-                            VStack(alignment: .leading, spacing: 12) {
+                        let detail = info.first(where: { $0.name == names[i] })
+                        let aliases = bindings.compactMap { $0.source == names[i] ? $0.destination : nil }
+                        VStack(alignment: .leading, spacing: 12) {
+                            if !aliases.isEmpty {
+                                field("ui-secret-pass-as", aliases.joined(separator: ", "))
+                            }
+                            if let detail {
                                 if let path = detail.source {
                                     VStack(alignment: .leading, spacing: 3) {
                                         Text(Copy.text("ui-secret-source")).font(.caption).foregroundStyle(UIPalette.secondary)
@@ -884,7 +944,9 @@ private struct SecretPanel: View {
                                     }
                                 } else { field("ui-secret-source", Copy.text("ui-secret-unavailable")) }
                                 field("ui-secret-fingerprint", detail.fingerprint)
-                            }.popoverBlock()
+                            } else { Text(Copy.text("ui-secret-unavailable")) }
+                        }.popoverBlock()
+                        if let detail {
                             ForEach(detail.recipients.keys.sorted(), id: \.self) { fp in
                                 let key = keys.first { $0.fingerprint == fp } ?? KeyInfo(
                                     name: (detail.recipients[fp] ?? nil) ?? Copy.text("ui-recipient-key"), fingerprint: fp)
@@ -894,7 +956,7 @@ private struct SecretPanel: View {
                                     KeyFields(entry: key)
                                 }.popoverBlock()
                             }
-                        } else { Text(Copy.text("ui-secret-unavailable")).popoverBlock() }
+                        }
                     }.textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(PopoverLayout.inset)
                 }.frame(height: 257)
             }
@@ -915,6 +977,7 @@ private struct SecretSentence<Prefix: View, Suffix: View>: View {
     let names: [String]
     let info: [SecretInfo]
     let keys: [KeyInfo]
+    let bindings: [SecretBinding]
     @ViewBuilder let prefix: () -> Prefix
     @ViewBuilder let suffix: () -> Suffix
     @State private var width: CGFloat = 0
@@ -923,7 +986,8 @@ private struct SecretSentence<Prefix: View, Suffix: View>: View {
     @State private var badgeHovered = false
 
     var body: some View {
-        let lines = SecretPreview.lines(names, width: width, prefix: prefixWidth, suffix: suffixWidth)
+        let renamed = Set(bindings.filter(\.isRename).map(\.source))
+        let lines = SecretPreview.lines(names, width: width, prefix: prefixWidth, suffix: suffixWidth, renamed: renamed)
         VStack(spacing: 0) {
             ForEach(lines.indices, id: \.self) { i in
                 HStack(spacing: 0) {
@@ -932,9 +996,20 @@ private struct SecretSentence<Prefix: View, Suffix: View>: View {
                         let line = lines[i]
                         HStack(spacing: 0) {
                             ForEach(line.indices, id: \.self) { index in
-                                InlineInfoButton(tooltip: AuthorizationRequest.display(names[index])) {
-                                    Text(verbatim: SecretPreview.label(names, index)).font(Font(SecretPreview.font))
-                                } panel: { SecretPanel(names: names, info: info, keys: keys, initial: index) }
+                                InlineInfoButton(tooltip: AuthorizationRequest.display(names[index]), horizontalInset: 0) {
+                                    let name = Text(verbatim: AuthorizationRequest.display(names[index], limit: .max))
+                                        .font(Font(SecretPreview.font))
+                                    if renamed.contains(names[index]) {
+                                        let star = Text(verbatim: "*").font(Font(SecretPreview.markerFont))
+                                            .baselineOffset(SecretPreview.font.ascender - SecretPreview.markerFont.ascender)
+                                        Text("\(name)\(star)")
+                                    } else { name }
+                                } panel: { SecretPanel(names: names, info: info, keys: keys, bindings: bindings, initial: index) }
+                                .padding(.leading, index == line.indices.lowerBound ? 0 : SecretPreview.separatorGap)
+                                if index < names.count - 1 {
+                                    Text(verbatim: ",").font(Font(SecretPreview.font))
+                                        .allowsHitTesting(false)
+                                }
                             }
                         }.fixedSize().frame(width: line.fade ? max(0, width - suffixWidth) : nil, alignment: .leading)
                         .clipped().contentShape(Rectangle())
@@ -954,7 +1029,7 @@ private struct SecretSentence<Prefix: View, Suffix: View>: View {
                                         Image(systemName: "ellipsis").font(.caption.weight(.bold))
                                     }
                                     .accessibilityLabel("\(Copy.text("ui-secret-list")): \(names.count)")
-                                } panel: { SecretPanel(names: names, info: info, keys: keys) }
+                                } panel: { SecretPanel(names: names, info: info, keys: keys, bindings: bindings) }
                                 .onHover { badgeHovered = $0 }
                             }
                         }
@@ -968,24 +1043,28 @@ private struct SecretSentence<Prefix: View, Suffix: View>: View {
 
 enum SecretPreview {
     static let maxLines = 2
+    static let separatorGap: CGFloat = 4
     static let font = NSFont.monospacedSystemFont(ofSize: NSFont.preferredFont(forTextStyle: .title3).pointSize, weight: .regular)
+    static let markerFont = NSFont.monospacedSystemFont(ofSize: font.pointSize * 0.72, weight: .regular)
+    static let markerWidth = ceil(("*" as NSString).size(withAttributes: [.font: markerFont]).width)
 
     static func label(_ names: [String], _ index: Int) -> String {
         AuthorizationRequest.display(names[index], limit: Int.max) + (index == names.count - 1 ? "" : ",")
     }
 
-    static func lines(_ names: [String], width: CGFloat, prefix: CGFloat, suffix: CGFloat)
+    static func lines(_ names: [String], width: CGFloat, prefix: CGFloat, suffix: CGFloat, renamed: Set<String> = [])
         -> [(indices: Range<Int>, fade: Bool)] {
         var result: [(Range<Int>, Bool)] = []
         var index = 0
         for row in 0..<maxLines {
-            // Each clickable fragment has the inline chip's four-point inset on both sides.
             let space = width - (row == 0 ? prefix : 0)
             let start = index
             var used: CGFloat = 0
             while index < names.count {
                 let last = index == names.count - 1
-                used += ceil((label(names, index) as NSString).size(withAttributes: [.font: font]).width) + 8
+                if index > start { used += separatorGap }
+                used += ceil((label(names, index) as NSString).size(withAttributes: [.font: font]).width)
+                if renamed.contains(names[index]) { used += markerWidth }
                 let finalRow = row == maxLines - 1
                 if used > space - (last || finalRow ? suffix : 0) {
                     if finalRow { return result + [(start..<(index + 1), true)] }
@@ -997,6 +1076,64 @@ enum SecretPreview {
             if index == names.count { break }
         }
         return result
+    }
+}
+
+private struct PlannedCommandChip: View {
+    let command: PlannedCommand
+    let secrets: [String]
+    let icon: NSImage
+
+    private let secretLineSpacing: CGFloat = 4
+
+    private func field<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(Copy.text(label)).font(.caption).foregroundStyle(UIPalette.secondary)
+            content().font(.body.monospaced())
+                .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
+        }.popoverBlock()
+    }
+
+    var body: some View {
+        InlineInfoButton(tooltip: Copy.text("ui-command-pending")) {
+            HStack(spacing: 4) {
+                Image(nsImage: icon).resizable().frame(width: 16, height: 16).accessibilityHidden(true)
+                Text(verbatim: command.summary)
+                    .font(.system(.body, design: .monospaced))
+                    .lineLimit(1).truncationMode(.tail)
+            }
+        } panel: {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: PopoverLayout.blockPadding) {
+                        Image(nsImage: icon).resizable().scaledToFit().frame(width: 32, height: 32)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(verbatim: AuthorizationRequest.display(command.argv.first ?? "")).font(.headline)
+                            if let path = command.candidate {
+                                FinderPath(path: path)
+                                    .font(.system(.caption, design: .monospaced))
+                                    .foregroundStyle(UIPalette.secondary)
+                            } else {
+                                Text(Copy.text("ui-command-unlocated")).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }.popoverBlock()
+                    field("ui-command-argv") { Text(verbatim: command.summary) }
+                    field("ui-command-secrets") {
+                        let rows = command.secretRows(secrets)
+                        VStack(alignment: .leading, spacing: secretLineSpacing) {
+                            ForEach(rows.indices, id: \.self) { index in
+                                let binding = rows[index]
+                                SecretBinding.label(binding.source, aliases: [binding.destination].compactMap { $0 })
+                            }
+                        }
+                    }
+                }.textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    .padding(PopoverLayout.inset)
+            }.frame(width: 390, height: 240 + CGFloat(min(6, max(0, secrets.count - 1))) * secretLineSpacing)
+                .multilineTextAlignment(.leading)
+        }
     }
 }
 
@@ -1071,6 +1208,12 @@ struct AuthorizationView: View {
             .accessibilityHidden(true)
     }
 
+    private func commandIcon(_ command: PlannedCommand) -> NSImage {
+        request.isReplay == true
+            ? request.commandIconPNG.flatMap(NSImage.init(data:)) ?? ProcessIconResolver.fallback
+            : ProcessIconResolver.fileIcon(command.candidate)
+    }
+
     private func chainRow(_ refs: [PromptProcessRef]? = nil) -> some View {
         let observed = chain
         let processes = refs?.compactMap { ref in observed.first { $0.pid == ref.pid } } ?? observed
@@ -1138,8 +1281,14 @@ struct AuthorizationView: View {
             Text(verbatim: text.trimmingCharacters(in: CharacterSet(charactersIn: " ")))
                 .fixedSize()
                 .padding(.leading, text.hasPrefix(" ") ? PromptPadding.wordGap : 0)
-                .padding(.trailing, text.hasSuffix(" ") ? PromptPadding.wordGap : 0)
+                .padding(.trailing, text.hasSuffix(" ") && text != " " ? PromptPadding.wordGap : 0)
         case .processes(let refs): chainRow(refs)
+        case .command(let command):
+            let names = request.presentation?.rows.joined().compactMap { node -> [String]? in
+                if case .secrets(let names) = node { return names }
+                return nil
+            }.first ?? request.secretInfo?.map(\.name) ?? []
+            PlannedCommandChip(command: command, secrets: names, icon: commandIcon(command))
         case .directory(let path): directoryButton(path).font(.callout).foregroundStyle(UIPalette.secondary)
         case .repository(let location):
             HStack(spacing: 6) {
@@ -1161,20 +1310,24 @@ struct AuthorizationView: View {
         case .keys(let names): keyButton(names.map { AuthorizationRequest.display($0) }.joined(separator: ", "))
         case .action(let label): actionButton(label)
         case .secrets(let names):
-            SecretSentence(names: names, info: request.secretInfo ?? [], keys: request.keyInfo ?? []) { EmptyView() } suffix: { EmptyView() }
+            SecretSentence(names: names, info: request.secretInfo ?? [], keys: request.keyInfo ?? [],
+                           bindings: request.plannedCommand?.bindings ?? []) { EmptyView() } suffix: { EmptyView() }
         }
     }
 
     private var permission: some View {
         VStack(spacing: 0) {
             if let model = request.presentation, model.version == 1 {
+                let locationRow = model.rows.lastIndex { $0.contains(where: \.isLocation) }
+                let hasRenames = request.plannedCommand?.bindings?.contains(where: \.isRename) == true
                 ForEach(model.rows.indices, id: \.self) { i in
                     HStack(spacing: 0) {
                         if let location = model.rows[i].first(where: \.isLocation) {
                             render(location) // Old v1 captures also have a "running in" literal.
                         } else if let j = model.rows[i].firstIndex(where: { if case .secrets = $0 { return true }; return false }),
                                   case .secrets(let names) = model.rows[i][j] {
-                            SecretSentence(names: names, info: request.secretInfo ?? [], keys: request.keyInfo ?? []) {
+                            SecretSentence(names: names, info: request.secretInfo ?? [], keys: request.keyInfo ?? [],
+                                           bindings: request.plannedCommand?.bindings ?? []) {
                                 HStack(spacing: 0) { ForEach(0..<j, id: \.self) { k in render(model.rows[i][k]) } }
                             } suffix: {
                                 HStack(spacing: 0) { ForEach((j + 1)..<model.rows[i].count, id: \.self) { k in render(model.rows[i][k]) } }
@@ -1184,6 +1337,11 @@ struct AuthorizationView: View {
                         }
                     }.lineLimit(1)
                         .padding(.top, spacing(before: i, in: model.rows))
+                    if hasRenames, i == (locationRow ?? model.rows.count - 1) {
+                        Text(verbatim: Copy.text("ui-secret-rename-note"))
+                            .font(.caption).foregroundStyle(UIPalette.secondary)
+                            .padding(.top, locationRow == nil ? PromptPadding.beforeLocation : PromptPadding.locationNoteGap)
+                    }
                 }
             } else {
                 // Legacy captures have only formatted copy, never infer secret names from it.
@@ -1229,7 +1387,7 @@ struct AuthorizationView: View {
 
     private var hero: some View {
         HStack(spacing: 8) {
-            Image(nsImage: appIcon ?? ProcessIconResolver.fallback)
+            Image(nsImage: request.plannedCommand.map(commandIcon) ?? appIcon ?? ProcessIconResolver.fallback)
                 .resizable().scaledToFit().frame(width: 72, height: 72)
                 .overlay(alignment: .bottomTrailing) {
                     if origin != nil, let image = originIcon {
@@ -1267,6 +1425,7 @@ struct AuthorizationView: View {
     }
 
     private enum PromptPadding {
+        static let locationNoteGap: CGFloat = 7
         static let contentInset: CGFloat = 44
         static let headerIconSpacing: CGFloat = 10
         static let iconToInfoSpacing: CGFloat = 24

@@ -5,6 +5,17 @@ import LocalAuthenticationEmbeddedUI
 @testable import SeccyUI
 
 final class SecretPreviewTests: XCTestCase {
+    func testOnlyAnActualRenameNeedsMarkerWidth() {
+        let names = ["TOKEN"]
+        let width = ceil(("TOKEN" as NSString).size(withAttributes: [.font: SecretPreview.font]).width)
+        for destination: String? in [nil, "TOKEN", "PUBLIC_TOKEN"] {
+            let binding = SecretBinding(source: "TOKEN", destination: destination)
+            let lines = SecretPreview.lines(names, width: width, prefix: 0, suffix: 0,
+                                            renamed: binding.isRename ? ["TOKEN"] : [])
+            XCTAssertEqual(lines.first?.indices.isEmpty, destination == "PUBLIC_TOKEN")
+        }
+    }
+
     func testNamesShareTheSentenceAndWrapIntoTheFullSecondLine() {
         let names = ["VERY_SECRET", "VERY_SECRET2", "VERY_SECRET3"]
         let wide = SecretPreview.lines(names, width: 800, prefix: 150, suffix: 12)
@@ -209,6 +220,14 @@ final class PromptActivationTests: XCTestCase {
 }
 
 final class RequestTests: XCTestCase {
+    func testCommandSecretRowsKeepAliasesAndPlainNames() throws {
+        let json = #"{"argv":["echo"],"bindings":[{"source":"A","destination":"S1"},{"source":"B"},{"source":"A","destination":"S2"}]}"#
+        let command = try JSONDecoder().decode(PlannedCommand.self, from: Data(json.utf8))
+        let rows = command.secretRows(["A", "B", "C"])
+        XCTAssertEqual(rows.map(\.source), ["A", "B", "A", "C"])
+        XCTAssertEqual(rows.map(\.destination), ["S1", nil, "S2", nil])
+    }
+
     func testFinderTargetSelectsFilesAndOpensDirectories() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

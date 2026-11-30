@@ -403,6 +403,8 @@ struct RequestCapture: Decodable {
     var replayRequest: AuthorizationRequest {
         var result = request
         result.isReplay = true
+        result.commandIconPNG = icons["plannedCommand"]
+        result.restoreLegacyExecTarget()
         if var model = result.presentation, model.version == 1,
            let index = model.rows.firstIndex(where: { $0.contains(where: \.isLocation) }) {
             let location = model.rows.remove(at: index)
@@ -460,6 +462,9 @@ struct RequestCapture: Decodable {
               permissions.intValue & 0o077 == 0 else { throw Failure.invalidDirectory }
         let request = try JSONDecoder().decode(AuthorizationRequest.self, from: requestData)
         var icons: [String: String] = [:]
+        if let command = request.plannedCommand {
+            icons["plannedCommand"] = png(ProcessIconResolver.fileIcon(command.candidate))?.base64EncodedString()
+        }
         for process in request.captureProcesses {
             icons[process.id] = png(ProcessIconResolver.resolve(process))?.base64EncodedString()
         }
@@ -480,6 +485,44 @@ struct RequestCapture: Decodable {
 }
 
 extension AuthorizationRequest {
+    // Early v1 captures recorded the leaf's argv, but only serialized the
+    // decrypt row. Recover the common exec forms without querying live files.
+    mutating func restoreLegacyExecTarget() {
+        guard plannedCommand?.bindings == nil, var model = presentation, model.version == 1,
+              let row = model.rows.firstIndex(where: { nodes in nodes.contains {
+                  if case .secrets = $0 { return true }; return false
+              } }),
+              let leaf = processes?.first(where: { $0.pid == pid }),
+              leaf.executable?.split(separator: "/").last == "seccy",
+              let raw = leaf.diagnostics,
+              let snapshot = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
+              let details = snapshot["details"] as? [String: Any],
+              let argv = details["arguments"] as? [String], argv.count >= 5,
+              ["s", "secrets"].contains(argv[1]), ["x", "exec"].contains(argv[2]),
+              let boundary = argv.firstIndex(of: "--"), boundary >= 3,
+              boundary + 1 < argv.count, !argv[boundary + 1].isEmpty else { return }
+        let specs = argv[3..<boundary]
+        let bindings: [SecretBinding]? = specs.contains(where: { $0.hasPrefix("-") }) ? nil : specs.map {
+            let pair = $0.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+            return SecretBinding(source: String(pair[0]), destination: pair.count == 2 ? String(pair[1]) : nil)
+        }
+        let target = Array(argv.dropFirst(boundary + 1))
+        if let existing = plannedCommand {
+            guard existing.argv == target, let bindings else { return }
+            model.rows = model.rows.map { nodes in nodes.map {
+                if case .command(var cmd) = $0 { cmd.bindings = bindings; return .command(cmd) }
+                return $0
+            } }
+            presentation = model
+            return
+        }
+        guard case .text("?") = model.rows[row].last else { return }
+        model.rows[row].removeLast()
+        let command = PlannedCommand(argv: target, candidate: nil, bindings: bindings)
+        model.rows.insert([.text(Copy.text("ui-pass-to") + " "), .command(command), .text("?")], at: row + 1)
+        presentation = model
+    }
+
     var captureProcesses: [ProcessPresentation] {
         var result = processes ?? []
         if !result.contains(where: { $0.pid == pid }) {

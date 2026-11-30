@@ -344,6 +344,55 @@ pub fn wrap_secret_key(recipient: &str, file_key: &[u8]) -> Result<String> {
     encrypt_envelope(&public, &expected, file_key)
 }
 
+// Only interpret argv on a Seccy batch-decryption peer. Never scan a shell
+// script or re-tokenize an argument that happens to contain spaces or "--".
+fn exec_target(args: &[String]) -> Option<(&[String], &[String])> {
+    let boundary = args.iter().position(|s| s == "--")?;
+    let mut words = args.get(1..boundary)?.iter();
+    let mut secrets = false;
+    while let Some(word) = words.next() {
+        match word.as_str() {
+            "s" | "secrets" if !secrets => secrets = true,
+            "x" | "exec" if secrets => {
+                let tail = &args[boundary + 1..];
+                return tail
+                    .first()
+                    .filter(|s| !s.is_empty())
+                    .map(|_| (words.as_slice(), tail));
+            }
+            "-g" | "--global" if secrets => {}
+            "-c" | "--c" | "--config" | "--global-secrets" | "--gs" | "-s" | "--secrets"
+            | "--file" | "-i" | "--identity" => {
+                words.next()?;
+            }
+            s if s.starts_with('-') && s.contains('=') => {}
+            _ => return None,
+        }
+    }
+    None
+}
+
+fn executable_candidate(program: &str, cwd: Option<&str>) -> Option<String> {
+    use std::os::unix::ffi::OsStrExt;
+    use std::path::PathBuf;
+    let locate = |p: PathBuf| {
+        let path = if p.is_absolute() {
+            p
+        } else {
+            PathBuf::from(cwd?).join(p)
+        };
+        let c = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+        (path.is_file() && unsafe { libc::access(c.as_ptr(), libc::X_OK) } == 0)
+            .then(|| path.to_str().map(str::to_owned))
+            .flatten()
+    };
+    if program.contains('/') {
+        return locate(program.into());
+    }
+    let search = std::env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into());
+    std::env::split_paths(&search).find_map(|dir| locate(dir.join(program)))
+}
+
 fn authentication_context(
     mode: Mode,
     details: &str,
@@ -429,13 +478,59 @@ fn authentication_context(
         };
         seccy_ui::prompt::ProcessRef { pid: p.pid, label }
     }));
+    let command = caller.process.as_ref().and_then(|p| {
+        if !matches!(activity.operation, Operation::Secrets { .. })
+            || p.executable.as_deref()?.rsplit('/').next()? != "seccy"
+        {
+            return None;
+        }
+        let (specs, args) = exec_target(p.details.arguments.as_deref()?)?;
+        let candidate = executable_candidate(&args[0], p.details.working_directory.as_deref());
+        // Match against the names in this request; option values are not bindings.
+        let mut words = specs.iter();
+        let mut bindings = Vec::new();
+        while let Some(spec) = words.next() {
+            if matches!(
+                spec.as_str(),
+                "-c" | "--c"
+                    | "--config"
+                    | "--global-secrets"
+                    | "--gs"
+                    | "-s"
+                    | "--secrets"
+                    | "--file"
+                    | "-i"
+                    | "--identity"
+            ) {
+                words.next();
+                continue;
+            }
+            let (source, destination) = spec
+                .split_once(':')
+                .map_or((spec.as_str(), None), |(s, d)| (s, Some(d)));
+            if secret_info.iter().any(|s| s.name == source)
+                && destination.is_none_or(seccy_core::envelope::valid_name)
+            {
+                bindings.push(seccy_ui::prompt::SecretBinding {
+                    source: source.into(),
+                    destination: destination.map(str::to_owned),
+                });
+            }
+        }
+        Some(seccy_ui::prompt::PlannedCommand {
+            argv: args.to_vec(),
+            candidate,
+            bindings,
+        })
+    });
     let request = Request {
         secret_info,
-        presentation: seccy_ui::prompt::Prompt::new(
+        presentation: seccy_ui::prompt::Prompt::with_command(
             &activity.operation,
             refs,
             directory.as_deref(),
             &keys.iter().map(|k| k.name.clone()).collect::<Vec<_>>(),
+            command,
         )
         .with_origin(directory.as_deref().and_then(crate::origin::probe)),
         ancestry_interruption: caller.ancestry_interruption.clone(),
@@ -869,6 +964,40 @@ fn process_info(pid: i32) -> Result<ProcessInfo> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exec_target_preserves_argv_and_uses_request_directory() {
+        let args = [
+            "seccy",
+            "-c",
+            "exec",
+            "s",
+            "-i",
+            "auth",
+            "x",
+            "A:B",
+            "--",
+            "./echo",
+            "two words",
+            "",
+            "--",
+        ]
+        .map(str::to_owned);
+        assert_eq!(exec_target(&args), Some((&args[7..8], &args[9..])));
+        assert_eq!(
+            executable_candidate("./echo", Some("/bin")).as_deref(),
+            Some("/bin/./echo")
+        );
+        assert!(executable_candidate("./echo", None).is_none());
+        for tail in [["get", "exec", "--", "echo"], ["exec", "A", "--", ""]] {
+            let argv = ["seccy", "secrets"]
+                .into_iter()
+                .chain(tail)
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+            assert!(exec_target(&argv).is_none());
+        }
+    }
 
     #[test]
     fn kernel_process_fallback_matches_own_process_identity() {
