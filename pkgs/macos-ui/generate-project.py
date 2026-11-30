@@ -18,14 +18,15 @@ def add(identifier, isa, **fields):
     return key
 
 files = {}
-for path in ["Sources/Copy.swift", "Sources/Copy.generated.swift", "Sources/Notifications.swift", "Sources/UITrace.swift", "Sources/AuthorizationView.swift", "Sources/Bridge.swift", "Gallery/GalleryApp.swift"]:
+sources = ["Sources/Copy.swift", "Sources/Copy.generated.swift", "Sources/ExecutableArtwork.swift", "Sources/Notifications.swift", "Sources/UITrace.swift", "Sources/AuthorizationView.swift", "Sources/Bridge.swift"]
+for path in sources + ["Gallery/GalleryApp.swift"]:
     files[path] = add(path, "PBXFileReference", path=path, sourceTree="<group>", lastKnownFileType="sourcecode.swift")
 files["Gallery/Info.plist"] = add("Gallery/Info.plist", "PBXFileReference", path="Gallery/Info.plist", sourceTree="<group>", lastKnownFileType="text.plist.xml")
 products = []
 targets = []
 for name, kind, paths, product_path, product_type in [
-    ("SeccyUI", "com.apple.product-type.library.static", ["Sources/Copy.swift", "Sources/Copy.generated.swift", "Sources/Notifications.swift", "Sources/UITrace.swift", "Sources/AuthorizationView.swift", "Sources/Bridge.swift"], "libSeccyUI.a", "archive.ar"),
-    ("Gallery", "com.apple.product-type.application", ["Sources/Copy.swift", "Sources/Copy.generated.swift", "Sources/Notifications.swift", "Sources/UITrace.swift", "Sources/AuthorizationView.swift", "Sources/Bridge.swift", "Gallery/GalleryApp.swift"], "Seccy UI Gallery.app", "wrapper.application"),
+    ("SeccyUI", "com.apple.product-type.library.static", sources, "libSeccyUI.a", "archive.ar"),
+    ("Gallery", "com.apple.product-type.application", sources + ["Gallery/GalleryApp.swift"], "Seccy UI Gallery.app", "wrapper.application"),
 ]:
     product = add(name + " product", "PBXFileReference", path=product_path, sourceTree="BUILT_PRODUCTS_DIR", explicitFileType=product_type)
     products.append(product)

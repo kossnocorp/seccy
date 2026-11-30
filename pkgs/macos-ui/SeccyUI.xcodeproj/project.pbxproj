@@ -32,6 +32,17 @@
 			<key>lastKnownFileType</key>
 			<string>sourcecode.swift</string>
 		</dict>
+		<key>8E0AAB316F2F46CD46DD7B54</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>path</key>
+			<string>Sources/ExecutableArtwork.swift</string>
+			<key>sourceTree</key>
+			<string>&lt;group&gt;</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+		</dict>
 		<key>6D0DD39917464A1640DBB8DA</key>
 		<dict>
 			<key>isa</key>
@@ -123,6 +134,13 @@
 			<key>fileRef</key>
 			<string>5C5853067C4AE365C668005E</string>
 		</dict>
+		<key>A9BA773A1A54E9A4AB976DAB</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+			<key>fileRef</key>
+			<string>8E0AAB316F2F46CD46DD7B54</string>
+		</dict>
 		<key>C0178913221462783A92DA1A</key>
 		<dict>
 			<key>isa</key>
@@ -161,6 +179,7 @@
 			<array>
 				<string>AEFBFD69C1FCD89A8A50F5A1</string>
 				<string>447836DA5036F19037106A83</string>
+				<string>A9BA773A1A54E9A4AB976DAB</string>
 				<string>C0178913221462783A92DA1A</string>
 				<string>26BC8C0A16C2CB5C7D003D88</string>
 				<string>0C903B8F78151118103E05F9</string>
@@ -317,6 +336,13 @@ cargo run --quiet -p seccy_ui --example generate-swift</string>
 			<key>fileRef</key>
 			<string>5C5853067C4AE365C668005E</string>
 		</dict>
+		<key>72AACD6C2003664D5DE344D7</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+			<key>fileRef</key>
+			<string>8E0AAB316F2F46CD46DD7B54</string>
+		</dict>
 		<key>24CB2F8EDB2FAD0FE815F8C1</key>
 		<dict>
 			<key>isa</key>
@@ -362,6 +388,7 @@ cargo run --quiet -p seccy_ui --example generate-swift</string>
 			<array>
 				<string>CE19075E207C42F64EBFF5D9</string>
 				<string>92C61428CA17823EBFBEA50E</string>
+				<string>72AACD6C2003664D5DE344D7</string>
 				<string>24CB2F8EDB2FAD0FE815F8C1</string>
 				<string>62AD6411BD6877686818B490</string>
 				<string>938987FF0B6273C72B6EFCF0</string>
@@ -560,6 +587,7 @@ cargo run --quiet -p seccy_ui --example generate-swift</string>
 			<array>
 				<string>3C281938AD76A17861A28043</string>
 				<string>5C5853067C4AE365C668005E</string>
+				<string>8E0AAB316F2F46CD46DD7B54</string>
 				<string>6D0DD39917464A1640DBB8DA</string>
 				<string>71BA73218F9E9567BC0246B9</string>
 				<string>95C3C295CB1ACD313A0DA5E3</string>

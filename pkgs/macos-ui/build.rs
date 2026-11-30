@@ -35,6 +35,7 @@ fn main() {
             "-target",
             &format!("{arch}-apple-macosx12.0"),
             "Sources/Copy.swift",
+            "Sources/ExecutableArtwork.swift",
             "Sources/Notifications.swift",
             "Sources/UITrace.swift",
             "Sources/AuthorizationView.swift",

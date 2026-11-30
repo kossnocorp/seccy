@@ -638,9 +638,10 @@ pub fn swift_source() -> String {
     fixture["previewCopy"] = gallery_copy(&tag);
     fixture["presentation"] = serde_json::to_value(gallery_prompt(&tag, &fixture)).unwrap();
     fixtures.insert("tag".into(), fixture);
-    // Embed the vdm-pinned SVGs so the static library needs no runtime resource
+    // Embed the SVGs so the static library needs no runtime resource
     // bundle or network lookup. Cargo tracks these include_str! inputs.
     let icons = BTreeMap::from([
+        ("exec", include_str!("../../../assets/icon-exec.svg")),
         (
             "sell",
             include_str!(

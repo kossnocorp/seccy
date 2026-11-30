@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     viewBox="0 0 128 128" width="128" height="128">
+  <title>Executable command</title>
+  <defs>
+    <path id="tile" d="M44 8.8 H84 C96 8.8 102 9.1 108 12.5
+      C114 16 117 21.5 118 29 C118.5 33 118.5 37 118.5 45
+      V83 C118.5 91 118.5 95 118 99 C117 106.5 114 112 108 115.5
+      C102 118.9 96 119.2 84 119.2 H44 C32 119.2 26 118.9 20 115.5
+      C14 112 11 106.5 10 99 C9.5 95 9.5 91 9.5 83 V45
+      C9.5 37 9.5 33 10 29 C11 21.5 14 16 20 12.5
+      C26 9.1 32 8.8 44 8.8 Z"/>
+    <linearGradient id="face" x2="0%" y2="100%">
+      <stop stop-color="#202020"/>
+      <stop offset=".18" stop-color="#1e1e1e"/>
+      <stop offset=".50" stop-color="#171717"/>
+      <stop offset=".82" stop-color="#111111"/>
+      <stop offset="1" stop-color="#0f0f0f"/>
+    </linearGradient>
+    <linearGradient id="rim" gradientUnits="userSpaceOnUse" x1="0" y1="5" x2="0" y2="123">
+      <stop stop-color="#686868"/>
+      <stop offset=".09" stop-color="#414141"/>
+      <stop offset=".23" stop-color="#272727"/>
+      <stop offset=".45" stop-color="#191919"/>
+      <stop offset=".78" stop-color="#141414"/>
+      <stop offset=".90" stop-color="#252525"/>
+      <stop offset="1" stop-color="#474747"/>
+    </linearGradient>
+    <linearGradient id="bevel" x2="0%" y2="100%">
+      <stop stop-color="#303030"/>
+      <stop offset=".25" stop-color="#202020"/>
+      <stop offset=".50" stop-color="#171717"/>
+      <stop offset=".80" stop-color="#121212"/>
+      <stop offset="1" stop-color="#191919"/>
+    </linearGradient>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="120%">
+      <feGaussianBlur stdDeviation="1.8"/>
+    </filter>
+  </defs>
+
+  <use xlink:href="#tile" transform="translate(0 1.5)" stroke="black" stroke-width="7.2"
+       opacity=".28" filter="url(#shadow)"/>
+  <use xlink:href="#tile" stroke="url(#rim)" stroke-width="7.2"/>
+  <use xlink:href="#tile" stroke="url(#bevel)" stroke-width="4.4"/>
+  <use xlink:href="#tile" fill="url(#face)" stroke="url(#bevel)" stroke-width="2.2"/>
+  <use xlink:href="#tile" fill="url(#face)" opacity=".5" stroke="url(#face)" stroke-width="2.2"/>
+  <!-- Keep the lowercase top at y=27. The numeric offset is for native SVG renderers. -->
+  <style>
+    @supports (transform: translateY(1em)) {
+      #command-name { transform: translateY(0.583333em); }
+    }
+  </style>
+  <text id="command-name" x="26" y="27" transform="translate(0 14)" text-anchor="start" fill="#30d058"
+        font-family="Monaco, Menlo, Consolas, monospace"
+        font-size="24" letter-spacing=".8">exec</text>
+</svg>

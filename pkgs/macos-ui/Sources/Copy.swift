@@ -18,6 +18,7 @@ enum Copy {
         guard let request = catalog.fixtures[id] else { preconditionFailure("Missing Fluent fixture: \(id)") }
         return request
     }
+    static var executableSVG: String { catalog.icons["exec"]! }
     private static let images: [String: NSImage] = catalog.icons.mapValues { svg in
         guard let image = NSImage(data: Data(svg.utf8)) else {
             preconditionFailure("Invalid vendored SVG")

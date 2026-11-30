@@ -440,15 +440,7 @@ struct RequestCapture: Decodable {
     }
 
     static func png(_ image: NSImage) -> Data? {
-        guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 144,
-            pixelsHigh: 144, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
-            isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
-            let context = NSGraphicsContext(bitmapImageRep: bitmap) else { return nil }
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = context
-        image.draw(in: NSRect(x: 0, y: 0, width: 144, height: 144))
-        NSGraphicsContext.restoreGraphicsState()
-        return bitmap.representation(using: .png, properties: [:])
+        image.squareBitmap(pixels: 144)?.representation(using: .png, properties: [:])
     }
 
     @discardableResult
@@ -463,7 +455,7 @@ struct RequestCapture: Decodable {
         let request = try JSONDecoder().decode(AuthorizationRequest.self, from: requestData)
         var icons: [String: String] = [:]
         if let command = request.plannedCommand {
-            icons["plannedCommand"] = png(ProcessIconResolver.fileIcon(command.candidate))?.base64EncodedString()
+            icons["plannedCommand"] = png(ProcessIconResolver.resolve(command))?.base64EncodedString()
         }
         for process in request.captureProcesses {
             icons[process.id] = png(ProcessIconResolver.resolve(process))?.base64EncodedString()

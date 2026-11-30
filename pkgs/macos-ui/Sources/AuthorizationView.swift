@@ -275,7 +275,7 @@ struct ProcessPresentation: Codable, Identifiable {
 
 enum ProcessIconResolver {
     static let listIconSide: CGFloat = 28
-    static var fallback: NSImage { NSWorkspace.shared.icon(for: .unixExecutable) }
+    static var fallback: NSImage { ExecutableArtwork.generic }
 
     // Pin the list representation before scaling: some 16pt system icon
     // variants include a light backplate that isn't part of the larger artwork.
@@ -304,20 +304,29 @@ enum ProcessIconResolver {
         if process.isReplay == true {
             return process.capturedIconPNG.flatMap(NSImage.init(data:)) ?? fallback
         }
+        let name = process.executable.flatMap(basename) ?? process.name
         if matches(process),
            let icon = NSRunningApplication(processIdentifier: process.pid)?.icon,
            matches(process) {
-            return icon
+            return ExecutableArtwork.resolve(icon, name: name)
         }
         for path in process.bundlePaths where FileManager.default.fileExists(atPath: path) {
-            return NSWorkspace.shared.icon(forFile: path)
+            return ExecutableArtwork.resolve(NSWorkspace.shared.icon(forFile: path), name: name)
         }
-        return fileIcon(process.executable)
+        return fileIcon(process.executable, name: name)
     }
 
-    static func fileIcon(_ path: String?) -> NSImage {
-        guard let path = path, FileManager.default.fileExists(atPath: path) else { return fallback }
-        return NSWorkspace.shared.icon(forFile: path)
+    static func resolve(_ command: PlannedCommand) -> NSImage {
+        fileIcon(command.candidate, name: command.argv.first.flatMap(basename))
+    }
+
+    private static func basename(_ path: String) -> String? {
+        path.split(separator: "/").last.map(String.init)
+    }
+
+    private static func fileIcon(_ path: String?, name: String?) -> NSImage {
+        let native = path.flatMap { FileManager.default.fileExists(atPath: $0) ? NSWorkspace.shared.icon(forFile: $0) : nil }
+        return ExecutableArtwork.resolve(native, name: name)
     }
 }
 
@@ -1211,7 +1220,7 @@ struct AuthorizationView: View {
     private func commandIcon(_ command: PlannedCommand) -> NSImage {
         request.isReplay == true
             ? request.commandIconPNG.flatMap(NSImage.init(data:)) ?? ProcessIconResolver.fallback
-            : ProcessIconResolver.fileIcon(command.candidate)
+            : ProcessIconResolver.resolve(command)
     }
 
     private func chainRow(_ refs: [PromptProcessRef]? = nil) -> some View {

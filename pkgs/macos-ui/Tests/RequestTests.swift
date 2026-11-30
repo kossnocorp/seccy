@@ -4,6 +4,62 @@ import LocalAuthentication
 import LocalAuthenticationEmbeddedUI
 @testable import SeccyUI
 
+final class ExecutableArtworkTests: XCTestCase {
+    func testGenericFileAndUnlocatedCommandUseTheInvokedName() {
+        let known = PlannedCommand(argv: ["./echo", "hello"], candidate: "/bin/echo")
+        let missing = PlannedCommand(argv: ["echo"], candidate: nil)
+        let icon = ProcessIconResolver.resolve(known)
+        XCTAssertEqual(RequestCapture.png(icon), RequestCapture.png(ProcessIconResolver.resolve(missing)))
+        XCTAssertNotEqual(RequestCapture.png(icon), RequestCapture.png(ProcessIconResolver.fallback))
+        let process = ProcessPresentation(pid: 0, pidLabel: "", name: "different display name", executable: "/bin/echo",
+                                         startSeconds: 0, startMicroseconds: 0, bundlePaths: [])
+        XCTAssertEqual(RequestCapture.png(icon), RequestCapture.png(ProcessIconResolver.resolve(process)))
+        let native = NSWorkspace.shared.icon(for: .folder)
+        XCTAssertTrue(ExecutableArtwork.resolve(native, name: "echo") === native)
+    }
+
+    func testNativeRendererKeepsLongAndWideLabelsOnTheTile() throws {
+        func image(_ name: String) -> NSImage { ExecutableArtwork.resolve(nil, name: name) }
+        func ink(_ name: String, size: Int) throws -> CGRect {
+            let bitmap = try XCTUnwrap(image(name).squareBitmap(pixels: size))
+            var rect = CGRect.null
+            for y in 0..<size {
+                for x in 0..<size {
+                    guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB),
+                          color.alphaComponent > 0.5, color.greenComponent - color.redComponent > 0.12 else { continue }
+                    rect = rect.union(CGRect(x: x, y: y, width: 1, height: 1))
+                }
+            }
+            XCTAssertFalse(rect.isNull, "\(name) at \(size)px")
+            return rect
+        }
+        let short = try ink("exec", size: 128)
+        for name in ["execqw", "execqwe", "execqwer", "execqwerty123", "界界界界界界界界界界", "a<&b"] {
+            let bounds = try ink(name, size: 128)
+            XCTAssertGreaterThanOrEqual(bounds.minX, 24)
+            XCTAssertLessThanOrEqual(bounds.maxX, 105)
+            if name.hasPrefix("exec") {
+                XCTAssertEqual(bounds.minY, short.minY, accuracy: 4)
+            }
+        }
+        XCTAssertNotEqual(RequestCapture.png(image("abcde")), RequestCapture.png(image("12345")))
+        XCTAssertEqual(RequestCapture.png(image("execqwerty")), RequestCapture.png(image("execqwerty123")))
+        _ = try ink("echo", size: 32) // 16-point Retina chip
+    }
+
+    func testExecCaptureRecordsThePlannedCommandSeparatelyFromTheCaller() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var request = Copy.fixture("secrets")
+        let cmd = PlannedCommand(argv: ["/bin/echo", "hello"], candidate: "/bin/echo")
+        request.presentation?.rows.append([.command(cmd)])
+        let file = try RequestCapture.write(requestData: JSONEncoder().encode(request), directory: dir, mode: "prompt")
+        let replay = try RequestCapture.read(from: file).replayRequest
+        XCTAssertEqual(replay.plannedCommand?.argv, cmd.argv)
+        XCTAssertEqual(try XCTUnwrap(replay.commandIconPNG), RequestCapture.png(ProcessIconResolver.resolve(cmd)))
+    }
+}
+
 final class SecretPreviewTests: XCTestCase {
     func testOnlyAnActualRenameNeedsMarkerWidth() {
         let names = ["TOKEN"]
