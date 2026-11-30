@@ -113,6 +113,7 @@ mod tests {
             &paths.config,
             &paths,
             &mut state,
+            None,
         )
         .unwrap();
         assert_eq!(
@@ -134,6 +135,7 @@ mod tests {
             &paths.config,
             &paths,
             &mut state,
+            None,
         )
         .unwrap();
         assert_eq!(
@@ -148,7 +150,8 @@ mod tests {
                 &Config::parse(&changed).unwrap(),
                 &paths.config,
                 &paths,
-                &mut state
+                &mut state,
+                None,
             )
             .is_err()
         );
@@ -183,7 +186,7 @@ mod tests {
         ))
         .unwrap();
         let mut state = State::default();
-        provision(&store, &config, &paths.config, &paths, &mut state).unwrap();
+        provision(&store, &config, &paths.config, &paths, &mut state, None).unwrap();
         // Model a pre-generation installation: key physically stored under auth.
         let first = state.identity(&store, "auth").unwrap().unwrap();
         let mut legacy = first.clone();
@@ -241,7 +244,8 @@ mod tests {
                 &Config::default(),
                 &paths.config,
                 &paths,
-                &mut state
+                &mut state,
+                None,
             )
             .is_err()
         );
@@ -250,7 +254,7 @@ mod tests {
         state.keys.remove("auth");
         state.overlay(&config, &paths.config).unwrap();
         assert!(state.identity(&store, "auth").unwrap().is_none());
-        provision(&store, &config, &paths.config, &paths, &mut state).unwrap();
+        provision(&store, &config, &paths.config, &paths, &mut state, None).unwrap();
         assert_ne!(state.keys["auth"].fingerprint, Some(first.fingerprint));
     }
 
@@ -264,7 +268,7 @@ mod tests {
         let config =
             Config::parse("[keys.auth]\nmode='prompt'\n[keys.signing]\nmode='notify'").unwrap();
         let mut state = State::default();
-        provision(&store, &config, &paths.config, &paths, &mut state).unwrap();
+        provision(&store, &config, &paths.config, &paths, &mut state, None).unwrap();
         let (_, old) = rebuild(&store, &mut state, "auth", None).unwrap();
         let targets = rebuild_targets(&state, None).unwrap();
         assert_eq!(targets, ["auth", "signing"]);
@@ -298,7 +302,7 @@ mod tests {
         ))
         .unwrap();
         let mut state = State::default();
-        provision(&store, &config, &paths.config, &paths, &mut state).unwrap();
+        provision(&store, &config, &paths.config, &paths, &mut state, None).unwrap();
         let before = serde_json::to_value(&state).unwrap();
         // This fake store returns the same key: rebuild must reject it.
         assert!(rebuild(&store, &mut state, "auth", None).is_err());
@@ -323,6 +327,7 @@ mod tests {
             &paths.config,
             &paths,
             &mut state,
+            None,
         )
         .unwrap();
         let before = fs::read(paths.state.join("state.toml")).unwrap();
@@ -334,6 +339,7 @@ mod tests {
             &paths.config,
             &paths,
             &mut state,
+            None,
         )
         .unwrap_err();
         assert!(error.to_string().contains("migration_required"));
@@ -358,6 +364,55 @@ mod tests {
     }
 
     #[test]
+    fn targeted_provision_reuses_only_the_selected_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::resolve(Some(dir.path()), |_| None).unwrap();
+        fs::create_dir_all(&paths.state).unwrap();
+        let source = dir.path().join("custom.toml");
+        fs::write(
+            &source,
+            format!(
+                "provider='{}'\n[keys.machine]\n[keys.other]\n",
+                seccy_core::config::platform_kind()
+            ),
+        )
+        .unwrap();
+        let config = Config::load(&source).unwrap();
+        let store = Store::default();
+        let mut state = State::default();
+        let run = |state: &mut State, name: &str| {
+            provision(&store, &config, &source, &paths, state, Some(name))
+        };
+        assert!(
+            run(&mut state, "missing")
+                .unwrap_err()
+                .to_string()
+                .contains("unknown configured key")
+        );
+        let first = run(&mut state, "machine").unwrap();
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0]["created"], true);
+        state = State::load(&paths).unwrap();
+        let fingerprint = state.keys["machine"].fingerprint.clone().unwrap();
+        let second = run(&mut state, "machine").unwrap();
+        assert_eq!(second.len(), 1);
+        assert_eq!(second[0]["created"], false);
+        assert_eq!(
+            state.keys["machine"].fingerprint.as_ref(),
+            Some(&fingerprint)
+        );
+        assert!(!state.keys["machine"].secrets);
+        assert_eq!(state.keys.len(), 1);
+        assert_eq!(store.0.lock().unwrap().len(), 1);
+        assert!(!paths.public_key("other").exists());
+
+        // A subsequent targeted run must also skip already-registered keys.
+        fs::remove_file(paths.public_key("machine")).unwrap();
+        run(&mut state, "other").unwrap();
+        assert!(!paths.public_key("machine").exists());
+    }
+
+    #[test]
     fn reprovision_persists_effective_emails_without_recreating_keys() {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::resolve(Some(dir.path()), |_| None).unwrap();
@@ -373,7 +428,7 @@ mod tests {
             config.keys.get_mut("personal").unwrap().mode = Some(Mode::Prompt);
         }
         let mut state = State::default();
-        let output = provision(&store, &config, &source, &paths, &mut state).unwrap();
+        let output = provision(&store, &config, &source, &paths, &mut state, None).unwrap();
         assert!(output.iter().all(|entry| entry["created"] == true));
         let fingerprints = state
             .keys
@@ -413,7 +468,7 @@ mod tests {
             config.email = default.map(str::to_owned);
             config.keys.get_mut("work").unwrap().email = override_email.map(str::to_owned);
             state = State::load(&paths).unwrap();
-            let output = provision(&store, &config, &source, &paths, &mut state).unwrap();
+            let output = provision(&store, &config, &source, &paths, &mut state, None).unwrap();
             assert!(output.iter().all(|entry| entry["created"] == false));
             state = State::load(&paths).unwrap();
             for (name, comment) in [("personal", personal), ("work", work)] {
@@ -452,7 +507,15 @@ mod tests {
 
         // No source config: provisioning must keep the registry's own emails.
         state = State::load(&paths).unwrap();
-        provision(&store, &Config::default(), &source, &paths, &mut state).unwrap();
+        provision(
+            &store,
+            &Config::default(),
+            &source,
+            &paths,
+            &mut state,
+            None,
+        )
+        .unwrap();
         assert_eq!(
             state.keys["work"].email.as_deref(),
             Some("only@example.com")
@@ -590,7 +653,20 @@ fn provision(
     source: &Path,
     paths: &Paths,
     state: &mut State,
+    selected: Option<&str>,
 ) -> Result<Vec<serde_json::Value>> {
+    let mut scoped;
+    let config = if let Some(name) = selected {
+        ensure!(
+            config.keys.contains_key(name),
+            "unknown configured key: {name}"
+        );
+        scoped = config.clone();
+        scoped.keys.retain(|key, _| key == name);
+        &scoped
+    } else {
+        config
+    };
     let source = absolute_source(source)?;
     for (name, key) in &config.keys {
         let policy = config.resolve(name)?;
@@ -611,6 +687,9 @@ fn provision(
         }
     }
     let mut targets = state.clone();
+    if let Some(name) = selected {
+        targets.keys.retain(|key, _| key == name);
+    }
     targets.overlay(config, &source)?;
     log_view(&targets, config, &source)?;
     let mut output = Vec::new();
@@ -949,8 +1028,15 @@ pub fn run(
             )?;
         }
 
-        Commands::Provision(_) => {
-            let output = provision(&store, config, source, paths, &mut state)?;
+        Commands::Provision(args) => {
+            let output = provision(
+                &store,
+                config,
+                source,
+                paths,
+                &mut state,
+                args.name.as_deref(),
+            )?;
             emit(
                 output_mode,
                 json!({"ok": true, "keys": output}),

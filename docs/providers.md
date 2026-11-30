@@ -145,6 +145,10 @@ global pair; `-s PATH` isolates exactly one file. See [secrets](secrets.md) for 
 selection. Add `config.local.toml`, `secrets.local.toml` and `seccy.local.toml` to your
 ignore rules if their contents should remain machine-local.
 
+Run `seccy provision NAME` to create or reuse just one key from the selected config
+(for example, `seccy provision secrets -c ./config.toml`). Omit `NAME` to provision
+all keys. To enroll the new key for managed secrets, run `seccy s enroll NAME`.
+
 Provisioning records the resolved policy, permissions and display name alongside the
 existing identity. It reuses compatible keys. Changing provider or mode is rejected
 with `migration_required`. Use `seccy rebuild [NAME]` for explicit generation

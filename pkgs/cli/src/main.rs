@@ -90,7 +90,7 @@ enum Commands {
     /// Install or locate the fnox plugin
     Fnox(FnoxArgs),
     /// Idempotently create configured hardware-backed keys
-    Provision(Empty),
+    Provision(ProvisionArgs),
     /// Replace a key generation under the same name; preserve the old decryption key
     Rebuild(RebuildArgs),
     /// List active registered and user-config keys with their status and source
@@ -270,6 +270,12 @@ enum ServiceCommand {
 
 #[derive(Args)]
 struct Empty {}
+
+#[derive(Args)]
+struct ProvisionArgs {
+    /// Provision only this configured key; omit to provision all keys
+    name: Option<String>,
+}
 
 #[derive(Args)]
 struct RebuildArgs {
