@@ -75,6 +75,7 @@ fn mock_agent(
                 policy: None,
                 uses: None,
                 github_roles: None,
+                gitlab_roles: vec![],
                 storage_id: None,
                 retired: false,
                 alias: None,

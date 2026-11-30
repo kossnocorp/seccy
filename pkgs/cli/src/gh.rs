@@ -1,64 +1,30 @@
-use crate::platform;
+use crate::forge::{Client, machine_prefix, managed, public_material, selected};
 use anyhow::{Context, Result, ensure};
 use seccy_core::{Config, Github, storage::Paths};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::{io::Write, path::Path, process::Command};
+use std::path::Path;
 
-#[derive(Debug)]
-pub struct CommandFailed;
-
-impl std::fmt::Display for CommandFailed {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("gh command failed")
-    }
-}
-impl std::error::Error for CommandFailed {}
-
-struct Client(Vec<String>);
-
-impl Client {
-    fn new(cmd: &str) -> Result<Self> {
-        let words = shell_words::split(cmd).context("invalid --cmd quoting")?;
-        ensure!(!words.is_empty(), "--cmd must not be empty");
-        Ok(Self(words))
-    }
-
-    fn call(&self, args: &[&str]) -> Result<Vec<u8>> {
-        let output = Command::new(&self.0[0])
-            .args(&self.0[1..])
-            .args(args)
-            .output()
-            .context("execute gh command")?;
-        if !output.status.success() {
-            std::io::stdout().write_all(&output.stdout)?;
-            std::io::stderr().write_all(&output.stderr)?;
-            return Err(CommandFailed.into());
-        }
-        Ok(output.stdout)
-    }
-
-    fn list(&self, kind: Github) -> Result<Vec<Key>> {
-        let bytes = self.call(&[
-            "api",
-            endpoint(kind),
-            "--paginate",
-            "--jq",
-            ".[] | {id, title, key}",
-        ])?;
-        serde_json::Deserializer::from_slice(&bytes)
-            .into_iter::<Remote>()
-            .map(|remote| {
-                let remote = remote.context("invalid gh key list")?;
-                Ok(Key {
-                    kind,
-                    title: remote.title,
-                    key: remote.key,
-                    id: Some(remote.id),
-                })
+fn list(client: &Client, kind: Github) -> Result<Vec<Key>> {
+    let bytes = client.call(&[
+        "api",
+        endpoint(kind),
+        "--paginate",
+        "--jq",
+        ".[] | {id, title, key}",
+    ])?;
+    serde_json::Deserializer::from_slice(&bytes)
+        .into_iter::<Remote>()
+        .map(|remote| {
+            let remote = remote.context("invalid gh key list")?;
+            Ok(Key {
+                kind,
+                title: remote.title,
+                key: remote.key,
+                id: Some(remote.id),
             })
-            .collect()
-    }
+        })
+        .collect()
 }
 
 fn endpoint(kind: Github) -> &'static str {
@@ -96,10 +62,6 @@ struct Plan {
     add: Vec<Key>,
 }
 
-fn public_material(key: &str) -> Vec<&str> {
-    key.split_whitespace().take(2).collect()
-}
-
 fn plan(prefix: &str, desired: Vec<Key>, remote: Vec<Key>) -> Result<Plan> {
     // The short title hash is display metadata only. Fail closed on collisions
     // and always reconcile using the complete public key below.
@@ -122,10 +84,7 @@ fn plan(prefix: &str, desired: Vec<Key>, remote: Vec<Key>) -> Result<Plan> {
         ..Plan::default()
     };
     for key in remote {
-        let Some(name) = key.title.strip_prefix(prefix) else {
-            continue;
-        };
-        if name.is_empty() || name.contains('/') {
+        if !managed(prefix, &key.title) {
             continue;
         }
         ensure!(
@@ -147,21 +106,6 @@ fn plan(prefix: &str, desired: Vec<Key>, remote: Vec<Key>) -> Result<Plan> {
     Ok(plan)
 }
 
-fn machine_prefix() -> Result<String> {
-    fn value(program: &str) -> Result<String> {
-        let output = Command::new(program).output()?;
-        ensure!(output.status.success(), "{program} failed");
-        let value = String::from_utf8(output.stdout)?.trim().to_owned();
-        ensure!(!value.is_empty(), "{program} returned an empty value");
-        Ok(value)
-    }
-    Ok(format!(
-        "{}@{}/seccy/",
-        value("/usr/bin/whoami")?,
-        value("/bin/hostname")?
-    ))
-}
-
 pub fn run(
     args: crate::GhSyncArgs,
     config: &Config,
@@ -169,53 +113,23 @@ pub fn run(
     paths: &Paths,
     output: &crate::Output,
 ) -> Result<()> {
-    let client = Client::new(&args.cmd)?;
+    let client = Client::new("gh", &args.cmd)?;
     let prefix = machine_prefix()?;
     let _lock = crate::inventory::read_lock(paths)?;
     let state = crate::inventory::view(paths, config, source)?;
     let mut desired = Vec::new();
-    for (name, record) in &state.keys {
-        if record.retired {
-            continue;
-        }
-        let roles = config
-            .keys
-            .get(name)
-            .map(|k| k.github_roles())
-            .unwrap_or_else(|| {
-                record
-                    .github_roles
-                    .clone()
-                    .unwrap_or_else(|| record.github.into_iter().collect())
-            });
-        if roles.is_empty() {
-            continue;
-        }
-        let identity = state.identity(&platform::Store, name)?.with_context(|| {
-            format!("GitHub key {name} is not provisioned; run seccy provision first")
-        })?;
-        for kind in roles {
-            let usage = match kind {
-                Github::Auth => seccy_core::config::Use::SshAuth,
-                Github::Signing => seccy_core::config::Use::SshSign,
-            };
-            anyhow::ensure!(
-                identity.permits(usage),
-                "key use does not permit requested GitHub role"
-            );
+    for key in selected(seccy_core::config::Forge::Github, &prefix, config, &state)? {
+        for kind in key.roles {
             desired.push(Key {
                 kind,
-                title: format!(
-                    "{prefix}{name}#{:08x}",
-                    twox_hash::XxHash32::oneshot(0, &identity.blob)
-                ),
-                key: identity.public_key.clone(),
+                title: key.title.clone(),
+                key: key.key.clone(),
                 id: None,
             });
         }
     }
-    let mut remote = client.list(Github::Auth)?;
-    remote.extend(client.list(Github::Signing)?);
+    let mut remote = list(&client, Github::Auth)?;
+    remote.extend(list(&client, Github::Signing)?);
     let plan = plan(&prefix, desired, remote)?;
     for key in &plan.remove {
         eprintln!(

@@ -1059,7 +1059,7 @@ provider is explicitly distinct and must define its own approval boundary.
 Keep SSH signatures, OpenPGP signatures and recipient encryption capabilities
 separate. `forge` publication derives roles from `use` and checks format, provider/host support
 and authentication scopes; missing remote support is an error, never a reason to
-replace a hardware key. `gh sync` and future `glab sync` reconcile fingerprinted
+replace a hardware key. `gh sync` and `glab sync` reconcile fingerprinted
 generations, avoid duplicating portable identities per machine, and retire old
 registrations only after the explicit rotation plan permits it. GitLab host selection
 belongs to integration settings, not crypto providers. Preserve fnox and legacy

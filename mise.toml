@@ -57,9 +57,23 @@ run = "cargo build --release --workspace"
 [tasks.run]
 run = "cargo run -p seccy_cli --"
 
+[tasks.dev]
+description = "Build, sign, and run the local macOS CLI"
+depends = ["package"]
+run = "./target/Seccy.app/Contents/MacOS/seccy"
+
 [tasks.package]
 description = "Package and sign the CLI (loads missing signing identity and provisioning profile from fnox)"
 depends = ["release"]
+sources = [
+  "target/release/seccy",
+  "pkgs/macos/scripts/package.sh",
+  "pkgs/macos/scripts/build-icon.sh",
+  "assets/icon-macos.png",
+  "pkgs/fnox/provider.lua",
+  "fnox.toml",
+]
+outputs = ["target/Seccy.app/Contents/MacOS/seccy", "target/Seccy.app/Contents/_CodeSignature/CodeResources"]
 run = '''
 #!/usr/bin/env bash
 set -euo pipefail

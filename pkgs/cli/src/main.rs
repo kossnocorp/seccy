@@ -8,7 +8,11 @@ use usage_rs::{Args, Cli, Subcommands};
 mod activate;
 mod fnox;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
+mod forge;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod gh;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod glab;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod inventory;
 mod logging;
@@ -110,7 +114,11 @@ enum Commands {
     /// Manage the per-user login service
     Service(ServiceArgs),
     /// Manage GitHub SSH keys using gh
+    #[usage(alias = "github")]
     Gh(GhArgs),
+    /// Manage GitLab SSH keys using glab
+    #[usage(alias = "gitlab")]
+    Glab(GlabArgs),
 }
 
 #[derive(Args)]
@@ -181,6 +189,31 @@ enum FnoxCommand {
 struct GhArgs {
     #[usage(subcommand)]
     command: GhCommand,
+}
+
+#[derive(Args)]
+struct GlabArgs {
+    #[usage(subcommand)]
+    command: GlabCommand,
+}
+
+#[derive(Subcommands)]
+enum GlabCommand {
+    /// Reconcile this machine's GitLab authentication and signing keys
+    Sync(GlabSyncArgs),
+}
+
+#[derive(Args)]
+struct GlabSyncArgs {
+    /// Display the plan and apply without confirmation
+    #[usage(short = 'y', long)]
+    yes: bool,
+    /// Command prefix used to invoke glab (shell-style quoting)
+    #[usage(long, default = "glab")]
+    cmd: String,
+    /// GitLab instance to sync (defaults to glab's host selection)
+    #[usage(long)]
+    hostname: Option<String>,
 }
 
 #[derive(Subcommands)]
@@ -394,7 +427,7 @@ fn cli_main() {
     };
     if let Err(error) = run(app, &output) {
         #[cfg(any(target_os = "macos", target_os = "linux"))]
-        if error.is::<gh::CommandFailed>() {
+        if error.is::<forge::CommandFailed>() {
             std::process::exit(1);
         }
         if error.is::<output::QueryError>() {
@@ -532,6 +565,7 @@ fn run(app: App, output: &Output) -> Result<()> {
         Commands::Purge(_) => "purge",
         Commands::Service(_) => "service",
         Commands::Gh(_) => "gh",
+        Commands::Glab(_) => "glab",
     };
     tracing::info!(event = "command_started", command, config = %paths.config.display());
     let config = if matches!(
@@ -586,6 +620,9 @@ fn run_platform(
         Commands::Service(args) => service::run(args.command, paths, output)?,
         Commands::Gh(args) => match args.command {
             GhCommand::Sync(args) => gh::run(args, &config, &paths.config, paths, output)?,
+        },
+        Commands::Glab(args) => match args.command {
+            GlabCommand::Sync(args) => glab::run(args, &config, &paths.config, paths, output)?,
         },
         Commands::Agent(args) => server::run(args.socket, output)?,
         Commands::Encrypt(args) => {

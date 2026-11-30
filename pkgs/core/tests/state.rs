@@ -5,7 +5,10 @@ fn registry_roundtrips_sources_and_does_not_overwrite_registered_keys() {
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths::resolve(Some(dir.path()), |_| None).unwrap();
     std::fs::create_dir_all(&paths.state).unwrap();
-    let first = platform_config("email='first@example.com'\n[keys.one]\nmode='notify'").unwrap();
+    let first = platform_config(
+        "email='first@example.com'\n[keys.one]\nmode='notify'\nforge='gitlab'\nuse='ssh-auth'",
+    )
+    .unwrap();
     let second = platform_config("[keys.one]\nmode='prompt'\nemail='ignored@example.com'\n[keys.two]\nmode='prompt'\nemail='work@example.com'\n[keys.three]\nmode='notify'").unwrap();
     let mut state = State::default();
     state
@@ -26,6 +29,8 @@ fn registry_roundtrips_sources_and_does_not_overwrite_registered_keys() {
     state.save(&paths).unwrap();
     let loaded = State::load(&paths).unwrap();
     assert_eq!(loaded.keys.len(), 3);
+    assert_eq!(loaded.keys["one"].gitlab_roles, [seccy_core::Github::Auth]);
+    assert!(loaded.keys["two"].gitlab_roles.is_empty());
     assert_eq!(
         loaded.keys["two"].email.as_deref(),
         Some("work@example.com")

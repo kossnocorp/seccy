@@ -100,6 +100,12 @@ The data-protection keychain requires a code-signing identity and a provisioning
 
 ### Source-installed development shell
 
+To run the signed CLI directly from your checkout, use `mise dev` followed by
+the seccy arguments (for example, `mise dev list` or `mise dev glab sync`).
+This runs the CLI on every invocation but reuses the signed bundle while the
+release binary and packaging inputs are unchanged. If you change signing
+credentials via environment variables, run `mise run --force package` to re-sign.
+
 With the repository’s fnox age key available and notarization set up on this Mac:
 
 ```sh
@@ -864,6 +870,48 @@ for use when the source config is unavailable. `--cmd` accepts a shell-quoted
 command prefix, without shell expansion. Successful gh stdout is captured;
 failed gh stdout and stderr are forwarded verbatim and the command exits nonzero.
 The command also supports seccy's `--json` and `--jq`; plans go to stderr.
+
+## GitLab key sync
+
+Select which SSH keys to publish and what GitLab may use them for:
+
+```toml
+[keys.work]
+use = ["ssh-auth", "ssh-sign"]
+forge = "gitlab" # or ["github", "gitlab"]
+```
+
+Authenticate `glab` to the account that should receive these keys, then sync:
+
+```sh
+glab auth login --hostname gitlab.com
+seccy provision
+seccy glab sync --hostname gitlab.com
+```
+
+For a self-managed instance, use its hostname in both commands. If you omit
+`--hostname` from sync, `glab` selects the host using its normal repository,
+environment, and configuration settings. `forge` selects keys, not accounts.
+Use a `glab` version supporting `api --paginate --output ndjson`.
+For a classic personal access token, use `api` (`read_api` cannot apply changes).
+On instances supporting [fine-grained tokens](https://docs.gitlab.com/auth/tokens/fine_grained_access_tokens_rest/),
+the [user key endpoints](https://docs.gitlab.com/api/user_keys/) need User → SSH Key →
+Read, Create, and Delete. No instance administrator access is required.
+
+The two SSH uses together create **one** GitLab record (`auth_and_signing`);
+either use alone creates `auth` or `signing`. As with GitHub, sync uses
+`<user>@<machine>/seccy/<name>#<xxhash32>` titles and compares full public keys,
+ignoring comments. A matching fingerprint under an unmanaged or other machine's
+title is reported as a conflict. For rotation, sync uploads new material before
+removing stale registrations. A title or usage change for the *same* material
+requires deleting and re-adding it; the plan shows this and retains its expiry.
+Sync does not renew expiring keys.
+
+The plan goes to stderr before confirmation. Use `--yes`/`-y` for automation,
+`--json` or `--jq` for results, and `--cmd 'mise x glab@latest --'` for a wrapper.
+A failed `glab` invocation stops sync and forwards its stdout and stderr verbatim.
+Current key configuration overrides provisioned roles; run `seccy provision`
+with the config present to record roles for later config-less sync.
 
 ## Git commit signing
 

@@ -8,7 +8,7 @@ mode = "prompt"
 
 [keys.auth]
 use = "ssh-auth"
-forge = "github"
+forge = "github" # Or "gitlab", or ["github", "gitlab"] for both sync commands.
 
 [keys.signing]
 use = "ssh-sign"

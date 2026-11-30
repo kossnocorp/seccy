@@ -106,6 +106,20 @@ fn normalization_forge_and_deprecated_roles() {
     let c = Config::parse("[keys.auth]\nuse=['ssh-auth','ssh-sign']\nforge=['github','gitlab']")
         .unwrap();
     assert_eq!(c.keys["auth"].github_roles().len(), 2);
+    assert_eq!(
+        c.keys["auth"].ssh_roles(Forge::Gitlab),
+        c.keys["auth"].github_roles()
+    );
+    assert!(a.keys["auth"].ssh_roles(Forge::Gitlab).is_empty());
+    let legacy = Config::parse("[keys.auth]\ngithub='auth'\ngitlab='signing'").unwrap();
+    assert_eq!(
+        legacy.keys["auth"].ssh_roles(Forge::Gitlab),
+        [seccy_core::Github::Signing]
+    );
+    assert_eq!(
+        legacy.keys["auth"].github_roles(),
+        [seccy_core::Github::Auth]
+    );
     assert!(
         Config::parse("[keys.auth]\nuse=['ssh-auth','ssh-sign']\ngitlab=['auth','signing']")
             .is_ok()

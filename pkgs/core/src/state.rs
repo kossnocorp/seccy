@@ -23,6 +23,8 @@ pub struct Record {
     pub uses: Option<crate::config::Many<crate::config::Use>>,
     #[serde(default)]
     pub github_roles: Option<Vec<crate::Github>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gitlab_roles: Vec<crate::Github>,
     /// None means a legacy backend item bound directly to its registry name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub storage_id: Option<String>,
@@ -147,6 +149,7 @@ impl State {
                 policy: Some(policy.clone()),
                 uses: key.uses.clone(),
                 github_roles: Some(key.github_roles()),
+                gitlab_roles: key.ssh_roles(crate::config::Forge::Gitlab),
                 storage_id: None,
                 retired: false,
                 alias: None,

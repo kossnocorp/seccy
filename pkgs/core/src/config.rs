@@ -139,11 +139,11 @@ pub struct KeyConfig {
 }
 impl KeyConfig {
     pub fn github_roles(&self) -> Vec<Github> {
-        if self
-            .forge
-            .as_ref()
-            .is_some_and(|f| f.0.contains(&Forge::Github))
-        {
+        self.ssh_roles(Forge::Github)
+    }
+
+    pub fn ssh_roles(&self, forge: Forge) -> Vec<Github> {
+        if self.forge.as_ref().is_some_and(|f| f.0.contains(&forge)) {
             self.uses
                 .as_ref()
                 .into_iter()
@@ -155,7 +155,14 @@ impl KeyConfig {
                 })
                 .collect()
         } else {
-            self.github.into_iter().collect()
+            match forge {
+                Forge::Github => self.github.into_iter().collect(),
+                Forge::Gitlab => self
+                    .gitlab
+                    .as_ref()
+                    .map(|v| v.0.clone())
+                    .unwrap_or_default(),
+            }
         }
     }
 }

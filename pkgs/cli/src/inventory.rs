@@ -702,6 +702,11 @@ fn provision(
                     .get(name)
                     .map(|k| k.github_roles())
                     .or_else(|| record.github_roles.clone()),
+                gitlab_roles: config
+                    .keys
+                    .get(name)
+                    .map(|k| k.ssh_roles(seccy_core::config::Forge::Gitlab))
+                    .unwrap_or_else(|| record.gitlab_roles.clone()),
                 secrets: record.secrets
                     && config
                         .keys
@@ -938,7 +943,7 @@ pub fn run(
                 output_mode,
                 value,
                 &format!(
-                    "Rebuilt {}. Old generations retained. Update SSH/signing registrations (seccy gh sync for GitHub). Enroll replacement recipients, then reencrypt from working keys or use secrets reset.",
+                    "Rebuilt {}. Old generations retained. Update SSH/signing registrations (seccy gh sync for GitHub or seccy glab sync for GitLab). Enroll replacement recipients, then reencrypt from working keys or use secrets reset.",
                     targets.join(", ")
                 ),
             )?;

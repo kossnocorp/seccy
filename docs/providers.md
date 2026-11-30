@@ -32,8 +32,9 @@ require prompt mode and enrollment with `seccy s enroll secrets`.
 Legacy keys without `use` retain their previous permissions and enrollment behavior.
 `name` is display text; the table name remains the stable CLI key handle.
 `forge` requires explicit `use` and derives authentication/signing registrations from it.
-GitHub sync supports both roles. GitLab selection and deprecated scalar/list `gitlab`
-roles are parsed, but GitLab synchronization is not implemented yet. Deprecated
+`seccy gh sync` and [`seccy glab sync`](../README.md#gitlab-key-sync) support both
+SSH roles. `seccy github sync` and `seccy gitlab sync` are equivalent aliases.
+GitLab combines both roles into one `auth_and_signing` key. Deprecated
 `github`/`gitlab` fields still work and cannot be combined with `forge` on the same key.
 Review role differences before migrating a key shared between forges.
 
