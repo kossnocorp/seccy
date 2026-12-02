@@ -88,7 +88,7 @@ forge = "github"
 [keys.secrets]
 use = "secrets"
 
-# Planned alternative, not a decision to implement PIV ahead of FIDO2.
+# First portable secrets target (planned; macOS only).
 [providers.portable]
 kind = "piv"
 verify = "pin-touch"
@@ -1015,7 +1015,9 @@ or caching. Metadata and plaintext keys have different lifetimes and logging rul
 JSON/query output may expose public bindings and capability/provenance information,
 never PINs or derived secrets; plaintext remains limited to explicit get/exec paths.
 
-The portable encryption decision remains open:
+The first portable encryption provider will be direct PIV on macOS: on-device
+P-256 key agreement with PIN Always and Touch Always. The shared PIN prompt
+collects the token PIN; Mac Touch ID is not a substitute. Comparison:
 
 | Choice | Preserves | Sacrifices |
 | --- | --- | --- |
@@ -1114,7 +1116,7 @@ not eligible for managed secrets. Adding schema support must not create keys or
 change remote registrations. Each supported combination gets a dedicated document
 under `docs/providers/<kind>.md` before release.
 
-Decisions still required: which portable encryption option(s) to implement first;
+Decisions still required: whether to add further portable encryption options;
 whether to offer the software-key option at all; exact v2 cryptographic suites and
 serialization after review; per-device attestation acceptance requirements; final
 create/attach/rotate command spelling; and whether any session-capable provider is

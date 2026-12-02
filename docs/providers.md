@@ -104,11 +104,20 @@ keep their original policy and ciphertext remains unchanged.
 
 ```sh
 seccy providers list --json
+seccy providers provision          # all pending identities
+seccy providers provision yubikey1 # one identity
 seccy config inspect --json
 seccy config inspect -c ./config.toml --jq '.keys'
 ```
 
-Inspection performs no private-key operations. It reports resolved keys, availability,
+`providers list` shows configured `[keys.NAME]` identities supported on this host
+(a reusable `[providers.NAME]` policy by itself is not a physical identity), plus the
+built-in `touchid` on a compatible Mac. A machine identity is `provisioned` when
+its registered key is present; a PIV identity is `provisioned` when its public
+binding is recorded (the token need not be connected to list it). Provisioning
+does not enroll recipients in a secrets file. Complete it before enrollment.
+
+Config inspection performs no private-key operations. It reports resolved keys, availability,
 source files, field provenance and deprecation warnings. Planned kinds can be inspected
 but cannot be provisioned or used, including with `preview = true`.
 
@@ -118,8 +127,9 @@ but cannot be provisioned or used, including with `preview = true`.
 | [`tpm-fido2-hmac`](providers/tpm-fido2-hmac.md) | Linux; SSH authentication/signing and legacy decryption |
 | `tpm-fido2-broker`, `tpm-piv` | Planned |
 | `tpm-fido2-preview-sign`, `fido2-preview-sign` | Planned; also require preview opt-in |
-| `fido2-ssh`, `piv`, `openpgp` | Planned |
-| `fido2-hmac-secret`, `fido2-wrapped-key` | Candidates; portable-encryption decision pending |
+| [`piv`](providers/piv.md) | macOS portable managed secrets with an existing YubiKey slot 9d; hardware validation pending |
+| `fido2-ssh`, `openpgp` | Planned |
+| `fido2-hmac-secret`, `fido2-wrapped-key` | Candidates for later consideration; macOS PIV is the first portable secrets target |
 
 `preview` defaults to false. The Linux HMAC backend retains its existing security
 properties; this config work does not implement PolicySigned or remove its reusable

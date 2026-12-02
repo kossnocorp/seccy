@@ -53,7 +53,7 @@ Config-driven Secure Enclave SSH agent and CLI, written in Rust with [usage](htt
 - `notify`: no biometric prompt; send a macOS notification identifying the key and local client executable/PID after signing.
 - `--json`: machine-readable command results and errors; newline-delimited events for the foreground agent.
 - `encrypt` / `decrypt`: authenticated encryption with a selected Secure Enclave key, including a fnox Lua provider.
-- `secrets` / `s`: [multi-recipient managed secrets](docs/secrets.md), public-only encryption, Secure Enclave decryption, and command environment injection (macOS).
+- `secrets` / `s`: [multi-recipient managed secrets](docs/secrets.md), public-only encryption, Touch ID or portable PIV decryption with ordered defaults, and command environment injection (macOS).
 
 ## Build
 

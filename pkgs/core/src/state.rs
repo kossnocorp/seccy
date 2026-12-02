@@ -66,6 +66,9 @@ impl Record {
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct State {
+    /// Machine-local biometric key selected by `secrets enroll touchid`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub touchid: Option<String>,
     #[serde(default)]
     pub keys: BTreeMap<String, Record>,
 }
@@ -83,6 +86,13 @@ impl State {
             Err(e) => return Err(e.into()),
         };
         let state: Self = toml::from_str(&text).context("invalid seccy state.toml")?;
+        ensure!(
+            state
+                .touchid
+                .as_deref()
+                .is_none_or(crate::config::valid_handle),
+            "invalid local Touch ID handle"
+        );
         // Reuse configuration validation for names and emails before filesystem access.
         for (name, record) in &state.keys {
             crate::config::validate_email(record.email.as_deref(), "registry email")?;
@@ -143,6 +153,14 @@ impl State {
     pub fn overlay(&mut self, config: &Config, source: &Path) -> Result<()> {
         for (name, key) in &config.keys {
             let policy = config.resolve(name)?;
+            if policy.kind == "piv" {
+                config.configured_piv_binding(name, &policy)?;
+                ensure!(
+                    !self.keys.contains_key(name),
+                    "portable key {name} collides with a registered machine key"
+                );
+                continue;
+            }
             policy.ensure_available()?;
             self.keys.entry(name.clone()).or_insert_with(|| Record {
                 display_name: key.name.clone(),

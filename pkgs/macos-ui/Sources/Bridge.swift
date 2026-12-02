@@ -333,6 +333,104 @@ private struct PromptContent: View {
     }
 }
 
+final class PIVSession: NSObject, ObservableObject, NSWindowDelegate {
+    @Published var remaining: UInt8?
+    var submissions = 0
+    @Published var phase = PIVPromptState.entry
+    let perform: (String) -> Int32
+    let finish: (Int32) -> Void
+    var busy = false
+    var denied = false
+    var done = false
+    init(perform: @escaping (String) -> Int32, finish: @escaping (Int32) -> Void) {
+        self.perform = perform
+        self.finish = finish
+    }
+    func complete(_ status: Int32) {
+        guard !done else { return }
+        done = true
+        finish(status)
+    }
+    func cancel() {
+        denied = true
+        if !busy { complete(phase == .blocked ? 2 : phase == .removed ? 3 : -1) }
+    }
+    func windowShouldClose(_ sender: NSWindow) -> Bool { cancel(); return false }
+    func submit(_ pin: String) {
+        guard phase.acceptsPIN, !busy, !denied, !done else { return }
+        guard (6...8).contains(pin.utf8.count), pin.utf8.allSatisfy({ $0 < 128 }) else { phase = .incorrect; return }
+        busy = true
+        submissions += 1
+        phase = .touch
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = self.perform(pin)
+            DispatchQueue.main.async {
+                self.busy = false
+                guard !self.denied else { self.complete(-1); return }
+                switch result {
+                case 0:
+                    self.phase = .success
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { self.complete(0) }
+                case 256...511:
+                    self.remaining = UInt8(result - 256)
+                    if self.submissions >= 3 { self.complete(5) }
+                    else { self.phase = .incorrect }
+                case 2: self.phase = .blocked
+                case 3: self.phase = .removed
+                default: self.complete(-1)
+                }
+            }
+        }
+    }
+}
+
+private struct PIVContent: View {
+    let request: AuthorizationRequest
+    @ObservedObject var session: PIVSession
+    var body: some View {
+        AuthorizationView(request: request, state: .ready, cancel: session.cancel,
+                          piv: session.phase, remainingPIN: session.remaining, submitPIN: session.submit)
+    }
+}
+
+@_cdecl("seccy_ui_piv")
+public func seccyUIPIV(_ json: UnsafePointer<CChar>, _ remaining: UInt8, _ context: UnsafeMutableRawPointer,
+                       _ attempt: @escaping @convention(c) (UnsafeMutableRawPointer, UnsafePointer<UInt8>, Int) -> Int32) -> Int32 {
+    guard !Thread.isMainThread, let request = try? JSONDecoder().decode(
+        AuthorizationRequest.self, from: Data(String(cString: json).utf8)) else { return -1 }
+    let finished = DispatchSemaphore(value: 0)
+    var result: Int32 = -1
+    DispatchQueue.main.async {
+        let previous = NSWorkspace.shared.frontmostApplication
+        var window: NSWindow?
+        let session = PIVSession(perform: { pin in
+            pin.withCString { attempt(context, UnsafeRawPointer($0).assumingMemoryBound(to: UInt8.self), pin.utf8.count) }
+        }, finish: { status in
+            window?.delegate = nil
+            window?.orderOut(nil)
+            window?.contentViewController = nil
+            window?.close()
+            window = nil
+            if NSApp.isActive { previous?.activate(options: []) }
+            result = status
+            finished.signal()
+        })
+        session.remaining = remaining
+        if remaining == 0 { session.phase = .blocked }
+        let panel = makeAuthorizationWindow(PIVContent(request: request, session: session))
+        window = panel
+        panel.delegate = session
+        showAuthorizationWindow(panel)
+    }
+    finished.wait()
+    return result
+}
+
+@_cdecl("seccy_touch_id_available")
+public func seccyTouchIDAvailable() -> Int32 {
+    LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) ? 1 : 0
+}
+
 @_cdecl("seccy_ui_run")
 public func seccyUIRun(_ entry: @escaping @convention(c) () -> Void) {
     precondition(Thread.isMainThread)

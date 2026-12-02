@@ -101,3 +101,19 @@ revision = "https://raw.githubusercontent.com/marella/material-design-icons/refs
 hash = "sha256:223631f1981f19cf8834907e7afff65a97ba9f845c934aa6343c1944a706e44b"
 source = "https://raw.githubusercontent.com/marella/material-design-icons/refs/heads/main/svg/filled/sell.svg"
 path = "vendor/@http/https__raw.githubusercontent.com/marella/material-design-icons/refs/heads/main/svg/filled/sell.svg"
+
+[files."http:https://raw.githubusercontent.com/marella/material-symbols/refs/heads/main/svg/600/sharp/check_circle-fill.svg"]
+direct = true
+version = "sha256:f2ebc169047cb7770f0c11f95664011c28a795d99429a754f9bb46802e25ec9c"
+revision = "https://raw.githubusercontent.com/marella/material-symbols/refs/heads/main/svg/600/sharp/check_circle-fill.svg"
+hash = "sha256:f2ebc169047cb7770f0c11f95664011c28a795d99429a754f9bb46802e25ec9c"
+source = "https://raw.githubusercontent.com/marella/material-symbols/refs/heads/main/svg/600/sharp/check_circle-fill.svg"
+path = "vendor/@http/https__raw.githubusercontent.com/marella/material-symbols/refs/heads/main/svg/600/sharp/check_circle-fill.svg"
+
+[files."http:https://raw.githubusercontent.com/marella/material-symbols/refs/heads/main/svg/600/sharp/security_key-fill.svg"]
+direct = true
+version = "sha256:0041bacf6bdf4872b8b122ea53034ee2de77323ac1fb28302eed659a922df2f8"
+revision = "https://raw.githubusercontent.com/marella/material-symbols/refs/heads/main/svg/600/sharp/security_key-fill.svg"
+hash = "sha256:0041bacf6bdf4872b8b122ea53034ee2de77323ac1fb28302eed659a922df2f8"
+source = "https://raw.githubusercontent.com/marella/material-symbols/refs/heads/main/svg/600/sharp/security_key-fill.svg"
+path = "vendor/@http/https__raw.githubusercontent.com/marella/material-symbols/refs/heads/main/svg/600/sharp/security_key-fill.svg"

@@ -1156,6 +1156,59 @@ private struct PlannedCommandChip: View {
     }
 }
 
+enum PIVPromptState: String, CaseIterable {
+    case entry, touch, incorrect, blocked, removed, success
+    var label: String { Copy.text("ui-piv-" + rawValue) }
+    var acceptsPIN: Bool { self == .entry || self == .incorrect }
+    var badge: (symbol: String, color: Color)? {
+        switch self {
+        case .blocked: return ("xmark.circle.fill", UIPalette.error)
+        case .removed: return ("exclamationmark.triangle.fill", UIPalette.warning)
+        case .success: return ("checkmark.circle.fill", UIPalette.success)
+        default: return nil
+        }
+    }
+}
+
+private struct PIVPromptControl: View {
+    let phase: PIVPromptState
+    @Binding var pin: String
+    let confirm: () -> Void
+
+    var body: some View {
+        SecureField("", text: $pin)
+            .controlSize(.large)
+            .font(.system(size: 15))
+            .frame(width: 176, height: 32)
+            .onSubmit(confirm)
+            .accessibilityLabel(phase.label)
+            .overlay(alignment: .center) {
+                if pin.isEmpty {
+                    Text(phase.label)
+                        .font(.system(size: 13))
+                        .foregroundColor(phase == .incorrect ? UIPalette.error : Color(nsColor: .placeholderTextColor))
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .overlay(alignment: .trailing) {
+                Button(action: confirm) {
+                    Image(systemName: "arrow.right.circle.fill")
+                        .font(.system(size: 14))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 26, height: 26)
+                }
+                .buttonStyle(.plain)
+                .disabled(pin.isEmpty)
+                .accessibilityLabel(Copy.text("ui-piv-submit"))
+                .help(Copy.text("ui-piv-submit"))
+                .padding(.trailing, 3)
+            }
+            .multilineTextAlignment(.center)
+            .background(WindowDragExclusion())
+    }
+}
+
 struct AuthorizationView: View {
     let request: AuthorizationRequest
     let state: AuthorizationState
@@ -1163,6 +1216,17 @@ struct AuthorizationView: View {
     var fingerprintAppeared: (LAContext) -> Void = { _ in }
     var retry: () -> Void = {}
     var cancel: () -> Void = {}
+    var piv: PIVPromptState? = nil
+    var remainingPIN: UInt8? = nil
+    var submitPIN: (String) -> Void = { _ in }
+    // Transient view state shared by the field and footer, never captured or persisted.
+    @State private var pin = ""
+    private func confirmPIN() {
+        guard piv?.acceptsPIN == true, !pin.isEmpty else { return }
+        let value = pin
+        pin = ""
+        submitPIN(value)
+    }
     @State private var appIcon: NSImage?
     @State private var originIcon: NSImage?
     @State private var repositoryHovered = false
@@ -1477,7 +1541,7 @@ struct AuthorizationView: View {
                     .font(.headline).foregroundStyle(UIPalette.warning)
                 Text(verbatim: request.body).font(.callout).textSelection(.enabled)
             }
-            if state != .ready && state != .authenticating {
+            if piv == nil && state != .ready && state != .authenticating {
                 Text(state.message).font(.callout.weight(.medium)).foregroundStyle(state.color)
                     .multilineTextAlignment(.center).accessibilityAddTraits(.updatesFrequently)
             }
@@ -1485,22 +1549,47 @@ struct AuthorizationView: View {
         .padding(PromptPadding.contentInset)
     }
 
-    var body: some View {
-        let _ = UITrace.event("prompt.body", ["state": state.rawValue, "context": UITrace.id(context)])
-        VStack(spacing: 0) {
-            promptContent
-            Divider()
+    private enum AuthFooter {
+        static let labelFont = Font.system(size: 15, weight: .medium)
+        static let iconSlot: CGFloat = 32
+        static let keyArtwork: CGFloat = 28
+    }
+
+    @ViewBuilder private var authenticationControl: some View {
+        if let piv = piv {
             HStack(spacing: 8) {
-                Button(Copy.text("ui-cancel"), action: cancel).keyboardShortcut(.cancelAction)
-                    .background(WindowDragExclusion())
-                Spacer()
-                touchIDLabel.font(.system(size: 15, weight: .medium))
+                if piv.acceptsPIN {
+                    if let n = remainingPIN, n == 1 || piv == .incorrect {
+                        Text(n == 1 ? "Last PIN attempt" : "\(n) PIN retries left")
+                            .font(.callout).foregroundStyle(n == 1 ? UIPalette.error : UIPalette.secondary)
+                    }
+                    PIVPromptControl(phase: piv, pin: $pin, confirm: confirmPIN)
+                } else {
+                    Text(piv.label).font(AuthFooter.labelFont)
+                    Image(nsImage: Copy.icon("security_key", size: AuthFooter.keyArtwork))
+                        .renderingMode(.template)
+                        .foregroundStyle(piv == .blocked || piv == .removed ? UIPalette.mutedIcon : UIPalette.accent)
+                        .frame(width: AuthFooter.iconSlot, height: AuthFooter.iconSlot)
+                        .overlay(alignment: .bottomTrailing) {
+                            if let badge = piv.badge {
+                                Image(systemName: badge.symbol)
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(badge.color)
+                                    .background(UIPalette.windowSurface, in: Circle())
+                            }
+                        }
+                        .accessibilityHidden(true)
+                }
+            }
+        } else {
+            HStack(spacing: 8) {
+                touchIDLabel.font(AuthFooter.labelFont)
                 ZStack {
                     // LAAuthenticationView may draw nothing until evaluation starts.
                     // Keep it mounted so appearance can start the pending attempt.
                     if let context = context {
                         FingerprintView(context: context, appeared: { fingerprintAppeared(context) })
-                            .frame(width: 32, height: 32)
+                            .frame(width: AuthFooter.iconSlot, height: AuthFooter.iconSlot)
                             .opacity(state == .authenticating ? 1 : 0)
                             .onAppear {
                                 UITrace.event("fingerprint.appear", ["context": UITrace.id(context)])
@@ -1522,8 +1611,22 @@ struct AuthorizationView: View {
                             .accessibilityLabel(state == .ready ? Copy.text("ui-touch-id-accessibility") : state.label)
                     }
                 }
-                .frame(width: 32, height: 32)
+                .frame(width: AuthFooter.iconSlot, height: AuthFooter.iconSlot)
                 .background(WindowDragExclusion())
+            }
+        }
+    }
+
+    var body: some View {
+        let _ = UITrace.event("prompt.body", ["state": state.rawValue, "context": UITrace.id(context)])
+        VStack(spacing: 0) {
+            promptContent
+            Divider()
+            HStack(spacing: 8) {
+                Button(Copy.text("ui-cancel"), action: cancel).keyboardShortcut(.cancelAction)
+                    .background(WindowDragExclusion())
+                Spacer()
+                authenticationControl
             }
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, PromptPadding.actionBarHorizontal)
@@ -1531,6 +1634,8 @@ struct AuthorizationView: View {
             .background(UIPalette.barTint)
         }
         .frame(width: 540)
+        .onChange(of: piv) { _ in pin = "" }
+        .onDisappear { pin = "" }
         .fixedSize(horizontal: false, vertical: true)
         .background(UIPalette.windowSurface)
         .background(GeometryReader { geometry in
@@ -1618,7 +1723,7 @@ final class GalleryAuthentication: ObservableObject {
 }
 
 final class GalleryModel: NSObject, ObservableObject, NSWindowDelegate {
-    static let scenarios = ["signing", "tag", "push", "pull", "fetch", "clone", "ls-remote", "secrets", "revoked", "long"]
+    static let scenarios = ["signing", "tag", "push", "pull", "fetch", "clone", "ls-remote", "secrets", "piv", "revoked", "long"]
     static let providers = ["github", "gitlab", "bitbucket", "generic"]
     private let defaults: UserDefaults
     private static let settingsKey = "seccy.gallery.settings.v1"
@@ -1626,7 +1731,10 @@ final class GalleryModel: NSObject, ObservableObject, NSWindowDelegate {
         didSet { UITrace.event("controls.state", ["value": state.rawValue]); saveSettings() }
     }
     @Published var scenario = "signing" {
-        didSet { UITrace.event("controls.scenario", ["value": scenario]); saveSettings() }
+        didSet {
+            if scenario == "piv" { authentication.cancel(); pivState = .entry }
+            UITrace.event("controls.scenario", ["value": scenario]); saveSettings()
+        }
     }
     @Published var hosting = "github" {
         didSet { UITrace.event("controls.hosting", ["value": hosting]); saveSettings() }
@@ -1643,7 +1751,9 @@ final class GalleryModel: NSObject, ObservableObject, NSWindowDelegate {
     @Published private(set) var captureName = ""
     @Published var captureError = ""
     @Published private(set) var captureID = UUID()
-    var usesLiveAuthentication: Bool { live && capturedRequest == nil }
+    var previewsPIV: Bool { scenario == "piv" && capturedRequest == nil }
+    @Published var pivState: PIVPromptState = .entry
+    var usesLiveAuthentication: Bool { live && capturedRequest == nil && !previewsPIV }
     let authentication = GalleryAuthentication()
     private var previewWindow: NSWindow?
 
@@ -1711,7 +1821,7 @@ final class GalleryModel: NSObject, ObservableObject, NSWindowDelegate {
     private var fixture: AuthorizationRequest {
         if supportsHosting { return Copy.fixture("\(scenario)-\(hosting)") }
         switch scenario {
-        case "secrets": return .secrets
+        case "secrets", "piv": return .secrets
         case "revoked": return .revoked
         case "long": return .long
         case "tag": return Copy.fixture("tag")
@@ -1756,7 +1866,7 @@ final class GalleryModel: NSObject, ObservableObject, NSWindowDelegate {
 
     func start() {
         show()
-        guard capturedRequest == nil else { return }
+        guard capturedRequest == nil, !previewsPIV else { return }
         if live { authentication.start() } else { state = .authenticating }
     }
 
@@ -1773,6 +1883,7 @@ final class GalleryModel: NSObject, ObservableObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         UITrace.event("window.closed")
+        pivState = .entry
         authentication.cancel()
         previewWindow?.contentViewController = nil
         previewWindow = nil
@@ -1812,7 +1923,9 @@ private struct GalleryPrompt: View {
                                    authentication.appeared()
                                }
                            },
-                           retry: { model.start() }, cancel: { model.close() })
+                           retry: { model.start() }, cancel: { model.close() },
+                           piv: model.previewsPIV ? model.pivState : nil,
+                           submitPIN: { _ in model.pivState = .touch })
             .id(model.captureID)
     }
 }
@@ -1857,12 +1970,19 @@ struct GalleryView: View {
                 }
             }
             .disabled(model.capturedRequest != nil)
-            Toggle(Copy.text("gallery-live"), isOn: Binding(
-                get: { model.usesLiveAuthentication }, set: { model.live = $0 }))
-                .disabled(model.capturedRequest != nil)
-            if !model.usesLiveAuthentication {
-                Picker(Copy.text("gallery-state"), selection: $model.state) {
-                    ForEach(AuthorizationState.allCases) { Text($0.label).tag($0) }
+            if model.previewsPIV {
+                Text(Copy.text("gallery-piv-demo")).font(.caption)
+                Picker(Copy.text("gallery-state"), selection: $model.pivState) {
+                    ForEach(PIVPromptState.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+            } else {
+                Toggle(Copy.text("gallery-live"), isOn: Binding(
+                    get: { model.usesLiveAuthentication }, set: { model.live = $0 }))
+                    .disabled(model.capturedRequest != nil)
+                if !model.usesLiveAuthentication {
+                    Picker(Copy.text("gallery-state"), selection: $model.state) {
+                        ForEach(AuthorizationState.allCases) { Text($0.label).tag($0) }
+                    }
                 }
             }
             Picker(Copy.text("gallery-appearance"), selection: $model.appearance) {
@@ -1870,7 +1990,9 @@ struct GalleryView: View {
             }
             HStack {
                 Button(Copy.text("gallery-show")) { model.show() }
-                Button(Copy.text("gallery-start")) { model.start() }.disabled(!model.usesLiveAuthentication)
+                if !model.previewsPIV {
+                    Button(Copy.text("gallery-start")) { model.start() }.disabled(!model.usesLiveAuthentication)
+                }
             }
             Divider()
             Text(Copy.text("gallery-notifications")).font(.headline)

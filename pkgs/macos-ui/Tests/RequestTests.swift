@@ -437,6 +437,61 @@ final class RequestTests: XCTestCase {
 }
 
 final class GallerySettingsTests: XCTestCase {
+    func testWrongPINRequiresExplicitRetryAndStopsAtThreeSubmissions() {
+        let finished = expectation(description: "attempt limit")
+        var calls = 0
+        let session = PIVSession(perform: { _ in
+            calls += 1
+            return Int32(256 + 5 - calls)
+        }, finish: { XCTAssertEqual($0, 5); finished.fulfill() })
+        let observer = session.$phase.sink { phase in
+            if phase == .incorrect {
+                DispatchQueue.main.async { session.submit("123456") }
+            }
+        }
+        session.submit("123456")
+        wait(for: [finished], timeout: 2)
+        observer.cancel()
+        session.submit("123456")
+        XCTAssertEqual(calls, 3)
+        XCTAssertEqual(session.remaining, 2)
+    }
+    func testDeniedPIVRequestDiscardsLateTokenApproval() {
+        let started = expectation(description: "submitted to token")
+        let finished = expectation(description: "cancelled with no approval")
+        let release = DispatchSemaphore(value: 0)
+        let session = PIVSession(perform: { _ in
+            started.fulfill()
+            _ = release.wait(timeout: .now() + 2)
+            return 0
+        }, finish: { status in
+            XCTAssertNotEqual(status, 0)
+            finished.fulfill()
+        })
+        session.submit("123456")
+        wait(for: [started], timeout: 2)
+        session.cancel()
+        release.signal()
+        wait(for: [finished], timeout: 2)
+    }
+
+    func testPIVPreviewCancelsPendingBiometricsAndNeverRestoresApproval() throws {
+        let suite = "seccy.gallery.tests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = GalleryModel(defaults: defaults)
+        model.authentication.start()
+        model.scenario = "piv"
+        model.authentication.appeared()
+        XCTAssertEqual(model.authentication.state, .cancelled)
+        XCTAssertFalse(model.usesLiveAuthentication)
+        model.pivState = .success
+        let restored = GalleryModel(defaults: defaults)
+        XCTAssertTrue(restored.previewsPIV)
+        XCTAssertFalse(restored.usesLiveAuthentication)
+        XCTAssertEqual(restored.pivState, .entry)
+    }
+
     func testSettingsRoundTripAndCustomKeyUpdatesAllPresentationCopy() throws {
         let suite = "seccy.gallery.tests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

@@ -33,12 +33,14 @@
 
 ## Secrets
 
+- [ ] Add shell integration for command wrappers declared globally in `config.toml` or per project in `seccy.toml`. For example, if `project/seccy.toml` maps `gh` to `GH_TOKEN`, then after `cd ./project`, `gh pr list` should run `seccy s exec GH_TOKEN -- gh pr list`. Apply the existing configuration precedence for the current directory on shell startup and after each directory change; when leaving a project, restore the enclosing wrapper or the unwrapped command.
 - [ ] Extend the initial macOS multi-recipient secrets envelope to other eligible hardware backends; consider actual age interoperability/plugin support separately from age-style semantics.
-- [ ] Add portable hardware identities for macOS secrets, initially targeting FIDO2-capable security keys. First settle the provider/backend and authorization schema above, and explicitly choose the encryption tradeoff below. Do not infer decryption capability or removability from `fido2` alone: it is a protocol, and supported extensions vary by authenticator.
+- [ ] Add portable hardware identities for macOS secrets, initially targeting direct PIV P-256 key agreement with on-device generation, PIN Always and Touch Always. FIDO-only devices are outside this first release.
 
 ### Portable-key bootstrap workflow
 
 - [x] Support `seccy provision NAME` to provision just the configured machine key, independently of recipient enrollment.
+- [x] Implement macOS bootstrap using an existing PIV slot 9d binding, public-only mixed-recipient writes, and the native PIN/touch prompt. See [PIV setup and hardware acceptance test](docs/providers/piv.md). Real-token validation remains pending.
 - [ ] Support cloning a dotfiles repository onto a fresh machine, inserting an already enrolled security key, and decrypting repository secrets to generate configuration files without first running `seccy provision`, creating a machine key, or depending on a pre-existing local key registry/agent. Define how the initial portable identity is selected before global configuration exists; avoid a circular dependency where that configuration is itself an encrypted secret. Reuse `SECCY_IDENTITY` / `--identity` / `-i` with the existing environment-over-flag precedence and no silent fallback.
 - [ ] Separate logical identity names from portable credential bindings. Design concise, validated config fields for the provider and its public metadata: for FIDO2, the credential ID, relying-party ID, verification public key, and any required extension parameters; for other providers, their corresponding immutable identity information. A device label is a UX hint, not cryptographic identity; USB paths, model names and AAGUIDs must not identify a unique credential. Public bindings may travel with dotfiles, but PINs, derived secrets and plaintext private keys must never be written there.
 - [ ] Separate one-time credential creation from attaching an existing credential and from enrolling a public recipient in a secrets file. Repeated provisioning/enrollment must reuse and verify the recorded binding, never replace a removable-device credential merely because local state is absent. Reject incompatible provider changes and name collisions; require an explicit migration/replacement workflow. A missing device must produce an actionable insert-the-correct-key prompt, not trigger creation of a substitute identity.
@@ -50,7 +52,7 @@
 
 See the [unified design](docs/strategy-config-design.md) for proposed names, binding lifecycle, compatibility rules and implementation order.
 
-The desired properties are portable decryption, encryption using only public recipients, and no long-term private decryption key exposed to host memory. Ordinary FIDO2 `hmac-secret` cannot provide all three together. Select supported providers and their explicit guarantees before implementing the credential/envelope format; no option has been selected yet.
+The first provider selected is direct PIV on macOS: portable decryption, encryption using only public recipients, and no long-term private decryption key exposed to host memory. Ordinary FIDO2 `hmac-secret` cannot provide all three together. The other options below are possible later providers.
 
 | Option | Advantages | Costs and limitations |
 | --- | --- | --- |

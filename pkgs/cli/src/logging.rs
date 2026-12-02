@@ -54,13 +54,20 @@ pub fn init(paths: &Paths) -> Result<()> {
         "log must be an owned regular file with no hard links"
     );
     file.set_permissions(fs::Permissions::from_mode(0o600))?;
-    tracing_subscriber::fmt()
+    // yubikey's trace events contain raw APDUs (including VERIFY PIN and
+    // ECDH results). Never forward that crate's log facade into our file.
+    tracing_log::LogTracer::builder()
+        .ignore_crate("yubikey")
+        .init()
+        .map_err(|e| anyhow::anyhow!("initialize log bridge: {e}"))?;
+    let subscriber = tracing_subscriber::fmt()
         .json()
         .with_ansi(false)
         .with_max_level(level)
         .with_writer(Mutex::new(file))
         .with_thread_ids(true)
-        .try_init()
+        .finish();
+    tracing::subscriber::set_global_default(subscriber)
         .map_err(|e| anyhow::anyhow!("initialize logging: {e}"))?;
     tracing::info!(event = "logging_started", process_id = std::process::id(), log_file = %path.display(), log_level = %value);
     Ok(())

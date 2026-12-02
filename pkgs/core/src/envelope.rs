@@ -15,7 +15,10 @@ pub const MAX_SECRET: usize = 64 * 1024;
 pub const MAX_ENVELOPE: usize = 160 * 1024;
 pub const MAX_RECIPIENTS: usize = 32;
 const PREFIX: &str = "seccy:secrets:v1:";
+const V2: &str = "seccy:secrets:v2:";
 const RECIPIENT: &str = "seccy-se1:";
+pub const PIV_RECIPIENT: &str = "seccy-piv-9d-v1:";
+pub const PIV_WRAP: &str = "seccy:piv-wrap:v1:";
 
 pub fn recipient(point: &[u8]) -> Result<String> {
     crate::Identity::new("recipient", crate::Mode::Prompt, point)?;
@@ -23,14 +26,23 @@ pub fn recipient(point: &[u8]) -> Result<String> {
 }
 pub fn point(value: &str) -> Result<Vec<u8>> {
     ensure!(value.len() <= 128, "recipient is too long");
+    let prefix = if value.starts_with(PIV_RECIPIENT) {
+        PIV_RECIPIENT
+    } else {
+        RECIPIENT
+    };
     let bytes = B64
         .decode(
-            value.strip_prefix(RECIPIENT).context(
-                "expected a seccy-se1 public recipient, not a fingerprint or private key",
-            )?,
+            value
+                .strip_prefix(prefix)
+                .context("expected a Seccy public recipient, not a fingerprint or private key")?,
         )
         .map_err(|_| anyhow::anyhow!("invalid public recipient encoding"))?;
-    ensure!(recipient(&bytes)? == value, "noncanonical public recipient");
+    crate::Identity::new("recipient", crate::Mode::Prompt, &bytes)?;
+    ensure!(
+        format!("{prefix}{}", B64.encode(&bytes)) == value,
+        "noncanonical public recipient"
+    );
     Ok(bytes)
 }
 pub fn fingerprint(value: &str) -> Result<String> {
@@ -61,6 +73,8 @@ pub fn valid_name(name: &str) -> bool {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Envelope {
+    #[serde(skip)]
+    v2: bool,
     pub name: String,
     pub wrapped: BTreeMap<String, String>,
     nonce: String,
@@ -69,7 +83,7 @@ pub struct Envelope {
 impl Envelope {
     fn aad(&self) -> Result<Vec<u8>> {
         Ok(serde_json::to_vec(&(
-            PREFIX,
+            if self.v2 { V2 } else { PREFIX },
             &self.name,
             &self.wrapped,
             &self.nonce,
@@ -84,11 +98,13 @@ impl Envelope {
             .decode(
                 value
                     .strip_prefix(PREFIX)
+                    .or_else(|| value.strip_prefix(V2))
                     .context("unsupported managed secret format")?,
             )
             .map_err(|_| anyhow::anyhow!("invalid secret envelope"))?;
-        let envelope: Self = serde_json::from_slice(&data)
+        let mut envelope: Self = serde_json::from_slice(&data)
             .map_err(|_| anyhow::anyhow!("invalid secret envelope"))?;
+        envelope.v2 = value.starts_with(V2);
         ensure!(
             valid_name(name) && envelope.name == name,
             "secret name does not match authenticated envelope"
@@ -132,6 +148,10 @@ impl Envelope {
         Ok(Zeroizing::new(clear))
     }
     pub fn matches(&self, recipients: &[String]) -> Result<()> {
+        ensure!(
+            self.v2 == recipients.iter().any(|r| r.starts_with(PIV_RECIPIENT)),
+            "recipient provider does not match envelope version"
+        );
         let expected = recipients
             .iter()
             .map(|r| fingerprint(r))
@@ -140,6 +160,13 @@ impl Envelope {
             expected == self.wrapped.keys().cloned().collect(),
             "configured recipients do not match ciphertext; run secrets reencrypt to update recipients"
         );
+        for recipient in recipients {
+            ensure!(
+                self.wrapped[&fingerprint(recipient)?].starts_with(PIV_WRAP)
+                    == recipient.starts_with(PIV_RECIPIENT),
+                "recipient provider does not match ciphertext wrapper"
+            );
+        }
         Ok(())
     }
 }
@@ -170,6 +197,7 @@ pub fn encrypt(
         wrapped.insert(id, wrap(r, key.as_ref())?);
     }
     let mut envelope = Envelope {
+        v2: recipients.iter().any(|r| r.starts_with(PIV_RECIPIENT)),
         name: name.into(),
         wrapped,
         nonce: B64.encode(nonce),
@@ -185,7 +213,8 @@ pub fn encrypt(
         )
         .map_err(|_| anyhow::anyhow!("secret encryption failed"))?;
     envelope.ciphertext = B64.encode(ciphertext);
-    let value = format!("{PREFIX}{}", B64.encode(serde_json::to_vec(&envelope)?));
+    let prefix = if envelope.v2 { V2 } else { PREFIX };
+    let value = format!("{prefix}{}", B64.encode(serde_json::to_vec(&envelope)?));
     ensure!(
         value.len() <= MAX_ENVELOPE,
         "secret envelope exceeds size limit"

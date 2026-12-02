@@ -45,6 +45,13 @@ does not change it.
 
 ## Development
 
+In the gallery, select **PIV PIN + touch (secrets)** to preview the shared
+authorization panel with a masked PIN field instead of Touch ID. Submit a
+dummy PIN to see the touch instruction; use the state picker to simulate a
+wrong PIN, lockout, removal, or success. This scenario performs no hardware
+operations. PIN input is transient and is not included in preferences or
+request captures.
+
 - `mise run macos/ui`: build and run the gallery in the foreground, with live JSON event logs on stdout. Quit any older gallery first; Ctrl+C stops this process.
 - `mise run :macos/ui:watch`: build and run, then rebuild and restart automatically after relevant changes.
 - `mise run :macos/ui:check`: build the gallery and run Swift tests.

@@ -2,6 +2,8 @@
 #[cfg(target_os = "macos")]
 mod origin;
 #[cfg(target_os = "macos")]
+pub mod piv;
+#[cfg(target_os = "macos")]
 mod platform;
 #[cfg(target_os = "macos")]
 mod process;

@@ -17,6 +17,8 @@ mod glab;
 mod inventory;
 mod logging;
 mod output;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod providers;
 mod secret_args;
 #[cfg(target_os = "macos")]
 mod secret_config;
@@ -76,9 +78,9 @@ struct App {
 enum Commands {
     /// Inspect the effective configuration and provider resolution without hardware access
     Config(ConfigArgs),
-    /// Inspect implemented and planned provider capabilities
+    /// List, register, and provision configured hardware identities
     Providers(ProviderArgs),
-    /// Manage multi-recipient secrets (macOS Secure Enclave)
+    /// Manage multi-recipient secrets (macOS Secure Enclave and PIV)
     #[usage(alias = "s")]
     Secrets(secret_args::SecretsArgs),
     /// Print shell setup for PATH and SSH_AUTH_SOCK
@@ -137,7 +139,20 @@ struct ProviderArgs {
 }
 #[derive(Subcommands)]
 enum ProviderCommand {
+    /// List configured provider identities and their provisioning status
     List(Empty),
+    /// Provision pending configured identities (or just NAME)
+    Provision(ProvisionArgs),
+    /// Register an existing hardware identity in key config
+    Add(AddProviderArgs),
+}
+
+#[derive(Args)]
+struct AddProviderArgs {
+    name: String,
+    /// Bind an existing macOS PIV secrets key (slot 9d)
+    #[usage(long)]
+    piv: bool,
 }
 
 #[derive(Args)]
@@ -481,29 +496,50 @@ fn run(app: App, output: &Output) -> Result<()> {
     if let Some(config) = &app.config {
         paths.config = std::path::absolute(config)?;
     }
+    // Recipient aliases and ordered defaults are resolved against the secrets
+    // file, not just keys in the global configuration.
+    #[cfg(target_os = "macos")]
+    if unsafe { libc::pthread_main_np() } != 0
+        && let Commands::Secrets(args) = &app.command
+        && matches!(
+            &args.command,
+            secret_args::SecretsCommand::Get(_)
+                | secret_args::SecretsCommand::Exec(_)
+                | secret_args::SecretsCommand::Reencrypt(_)
+                | secret_args::SecretsCommand::Recipients(secret_args::RecipientArgs {
+                    command: secret_args::RecipientCommand::Remove(_)
+                })
+        )
+        && (std::env::var_os("SECCY_IDENTITY").is_some()
+            || args.identity.is_some()
+            || Config::load(&paths.config)?
+                .secrets
+                .default_provider
+                .is_some())
+    {
+        seccy_macos_ui::run_capture(cli_entry);
+        return Ok(());
+    }
     logging::init(&paths)?;
-    if let Commands::Providers(_) = &app.command {
-        let providers = seccy_core::config::catalog();
-        let text = providers
-            .iter()
-            .map(|p| {
-                format!(
-                    "{}\t{}\t{}",
-                    p.kind,
-                    p.status,
-                    p.platform.unwrap_or("planned")
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        return output.emit(json!({"ok":true,"providers":providers}), &text);
+    if let Commands::Providers(args) = &app.command {
+        if let ProviderCommand::Add(add) = &args.command {
+            anyhow::ensure!(add.piv, "specify --piv");
+            #[cfg(target_os = "macos")]
+            return secret_manager::register_piv(&add.name, &paths, output);
+            #[cfg(not(target_os = "macos"))]
+            anyhow::bail!("PIV registration requires macOS");
+        }
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        return providers::run(&args.command, &paths, output);
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        anyhow::bail!("no providers on this platform");
     }
     if let Commands::Config(_) = &app.command {
         let config = Config::load(&paths.config)?;
         let host = seccy_core::config::hostname()?;
         let keys = config.keys.keys().map(|name| {
             match config.resolve_for(name, std::env::consts::OS, &host) {
-                Ok(resolved) => {let resolved = resolved.for_creation(); let availability = resolved.ensure_available().err().map(|e|e.to_string());json!({"name":name,"provider":resolved,"available":availability.is_none(),"error":availability})},
+                Ok(resolved) => {let resolved = resolved.for_creation(); let availability = config.piv_binding(name, &resolved).and_then(|b| if b.is_some() {Ok(())} else {resolved.ensure_available()}).err().map(|e|e.to_string());json!({"name":name,"provider":resolved,"available":availability.is_none(),"error":availability})},
                 Err(e) => json!({"name":name,"available":false,"error":format!("{e:#}")}),
             }
         }).collect::<Vec<_>>();
@@ -516,7 +552,7 @@ fn run(app: App, output: &Output) -> Result<()> {
         #[cfg(not(target_os = "macos"))]
         {
             let _ = args;
-            anyhow::bail!("managed secrets currently require macOS Secure Enclave");
+            anyhow::bail!("managed secrets currently require macOS");
         }
     }
     if let Commands::Fnox(args) = &app.command {

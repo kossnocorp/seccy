@@ -647,7 +647,7 @@ fn reported_info(
     Ok(info)
 }
 
-fn provision(
+pub(crate) fn provision(
     store: &impl KeyStore,
     config: &Config,
     source: &Path,
@@ -670,6 +670,14 @@ fn provision(
     let source = absolute_source(source)?;
     for (name, key) in &config.keys {
         let policy = config.resolve(name)?;
+        if policy.kind == "piv" {
+            config.configured_piv_binding(name, &policy)?;
+            ensure!(
+                selected.is_none(),
+                "PIV key {name} uses portable provisioning; run seccy providers provision {name}"
+            );
+            continue;
+        }
         policy.ensure_available()?;
         anyhow::ensure!(
             key.bind.is_none(),
@@ -1108,6 +1116,9 @@ pub fn run(
             }
             remove_public(paths, &args.name)?;
             state.keys.remove(&args.name);
+            if state.touchid.as_ref() == Some(&args.name) {
+                state.touchid = None;
+            }
             state.save(paths)?;
             emit(
                 output_mode,
@@ -1146,6 +1157,9 @@ pub fn run(
                 store.remove(&name)?;
                 remove_public(paths, &name)?;
                 state.keys.remove(&name);
+                if state.touchid.as_ref() == Some(&name) {
+                    state.touchid = None;
+                }
                 state.save(paths)?;
             }
             state.save(paths)?;

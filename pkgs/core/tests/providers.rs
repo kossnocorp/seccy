@@ -69,6 +69,39 @@ use='ssh-auth'
 }
 
 #[test]
+fn ordered_decryption_defaults_accept_handles_and_replace_in_local_overlay() {
+    assert!(Config::parse("[secrets]\ndefault_provider=[]").is_err());
+    assert!(Config::parse("[secrets]\ndefault_provider=['key','key']").is_err());
+    assert!(Config::parse("[secrets]\ndefault_provider='not a handle'").is_err());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    std::fs::write(&path, "[secrets]\ndefault_provider=['b','a','touchid']").unwrap();
+    assert_eq!(
+        Config::load(&path)
+            .unwrap()
+            .secrets
+            .default_provider
+            .unwrap()
+            .0,
+        ["b", "a", "touchid"]
+    );
+    std::fs::write(
+        dir.path().join("config.local.toml"),
+        "[secrets]\ndefault_provider='touchid'",
+    )
+    .unwrap();
+    assert_eq!(
+        Config::load(&path)
+            .unwrap()
+            .secrets
+            .default_provider
+            .unwrap()
+            .0,
+        ["touchid"]
+    );
+}
+
+#[test]
 fn inline_fields_override_named_provider_without_changing_kind() {
     let c = Config::parse(
         r#"

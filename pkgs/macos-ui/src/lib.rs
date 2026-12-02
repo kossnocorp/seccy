@@ -65,6 +65,92 @@ pub fn pid_label(pid: i32) -> String {
 }
 
 #[cfg(target_os = "macos")]
+pub enum PivStatus {
+    Approved,
+    Incorrect(u8),
+    Blocked,
+    Removed,
+}
+
+#[cfg(target_os = "macos")]
+pub fn touch_id_available() -> bool {
+    unsafe extern "C" {
+        fn seccy_touch_id_available() -> i32;
+    }
+    unsafe { seccy_touch_id_available() != 0 }
+}
+
+/// The Swift call waits for all PIN callbacks to finish, even on denial.
+/// PIN bytes are borrowed only for the duration of an explicit submission.
+#[cfg(target_os = "macos")]
+pub fn piv_prompt<F>(request: &Request, remaining: u8, attempt: F) -> anyhow::Result<()>
+where
+    F: FnMut(&[u8]) -> anyhow::Result<PivStatus> + Send,
+{
+    use std::ffi::{CString, c_char, c_void};
+    type Callback = unsafe extern "C" fn(*mut c_void, *const u8, usize) -> i32;
+    unsafe extern "C" {
+        fn seccy_ui_piv(
+            request: *const c_char,
+            remaining: u8,
+            state: *mut c_void,
+            callback: Callback,
+        ) -> i32;
+    }
+    struct Session<F> {
+        attempt: F,
+        error: Option<anyhow::Error>,
+    }
+    unsafe extern "C" fn invoke<F: FnMut(&[u8]) -> anyhow::Result<PivStatus>>(
+        context: *mut c_void,
+        pin: *const u8,
+        len: usize,
+    ) -> i32 {
+        let s = unsafe { &mut *context.cast::<Session<F>>() };
+        if pin.is_null() || len == 0 || len > 8 {
+            return 1;
+        }
+        let bytes = unsafe { std::slice::from_raw_parts(pin, len) };
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (s.attempt)(bytes))) {
+            Ok(Ok(status)) => match status {
+                PivStatus::Approved => 0,
+                PivStatus::Incorrect(n) => 256 + i32::from(n),
+                PivStatus::Blocked => 2,
+                PivStatus::Removed => 3,
+            },
+            Ok(Err(error)) => {
+                s.error = Some(error);
+                4
+            }
+            Err(_) => 4,
+        }
+    }
+    let request = CString::new(serde_json::to_vec(request)?)?;
+    let mut session = Session {
+        attempt,
+        error: None,
+    };
+    let result = unsafe {
+        seccy_ui_piv(
+            request.as_ptr(),
+            remaining,
+            (&mut session as *mut Session<F>).cast(),
+            invoke::<F>,
+        )
+    };
+    if let Some(error) = session.error {
+        return Err(error);
+    }
+    match result {
+        0 => Ok(()),
+        2 => anyhow::bail!("PIV PIN blocked"),
+        3 => anyhow::bail!("PIV token removed"),
+        5 => anyhow::bail!("three incorrect PIN submissions; operation stopped"),
+        _ => anyhow::bail!("PIV authorization cancelled or unavailable"),
+    }
+}
+
+#[cfg(target_os = "macos")]
 mod native {
     use super::Request;
     use anyhow::{Context, Result};

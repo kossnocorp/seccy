@@ -302,6 +302,9 @@ fn encrypt_envelope(public: &SecKey, expected: &Identity, plaintext: &[u8]) -> R
 
 /// Encrypt to a distributed public recipient without querying any local private key.
 pub fn wrap_secret_key(recipient: &str, file_key: &[u8]) -> Result<String> {
+    if recipient.starts_with(seccy_core::envelope::PIV_RECIPIENT) {
+        return crate::piv::wrap(recipient, file_key);
+    }
     use core_foundation::{
         data::CFData, dictionary::CFDictionary, error::CFError, string::CFString,
     };
@@ -408,6 +411,28 @@ fn authentication_context(
     if mode != Mode::Prompt && capture_directory.is_none() {
         return Ok(None);
     }
+    let request = make_request(details, keys, caller, activity, signing, secret_info)?;
+    if let Some(directory) = capture_directory
+        && let Err(error) = seccy_macos_ui::capture(&request, &directory, mode.as_str())
+    {
+        tracing::warn!(event = "capture_failed", error = %error, directory);
+        eprintln!("Seccy request capture failed: {error:#}");
+    }
+    if mode == Mode::Prompt {
+        seccy_macos_ui::authenticate(&request).map(Some)
+    } else {
+        Ok(None)
+    }
+}
+
+pub(crate) fn make_request(
+    details: &str,
+    keys: &[&Identity],
+    caller: &Caller,
+    activity: &Activity,
+    signing: Option<(&[u8], &seccy_core::payload::Payload)>,
+    secret_info: Vec<SecretInfo>,
+) -> Result<Request> {
     let git_operation = matches!(
         activity.operation,
         Operation::GitCommit
@@ -597,17 +622,7 @@ fn authentication_context(
             })
             .collect(),
     };
-    if let Some(directory) = capture_directory
-        && let Err(error) = seccy_macos_ui::capture(&request, &directory, mode.as_str())
-    {
-        tracing::warn!(event = "capture_failed", error = %error, directory);
-        eprintln!("Seccy request capture failed: {error:#}");
-    }
-    if mode == Mode::Prompt {
-        seccy_macos_ui::authenticate(&request).map(Some)
-    } else {
-        Ok(None)
-    }
+    Ok(request)
 }
 
 fn as_cf_context(context: &Option<Authorization>) -> Option<CFType> {
@@ -824,6 +839,10 @@ pub fn caller(stream: &UnixStream) -> Result<Caller> {
         )
     };
     ensure!(result == 0 && pid > 0, "cannot identify socket peer PID");
+    caller_snapshot(pid, uid, gid)
+}
+
+pub(crate) fn caller_snapshot(pid: i32, uid: u32, gid: u32) -> Result<Caller> {
     let executable = executable(pid).context("cannot resolve socket peer executable")?;
     let snapshot = process_info(pid);
     let mut interruption = snapshot

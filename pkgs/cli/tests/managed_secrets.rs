@@ -42,6 +42,155 @@ fn initialize(dir: &Path) -> String {
         .unwrap());
     public
 }
+
+#[test]
+fn providers_report_binding_status_without_a_card_or_enrollment() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let path = dir.join("providers.toml");
+    let binding = envelope::from_identity(&identity())
+        .unwrap()
+        .replace("seccy-se1:", envelope::PIV_RECIPIENT);
+    fs::write(&path,format!("[keys.yubikey1]\nkind='piv'\nuse='secrets'\n[ keys.ready ]\nkind='piv'\nuse='secrets'\nbind='{binding}'\n")).unwrap();
+    let args = ["-c", "providers.toml", "--json"];
+    let listed = ok(cmd(dir)
+        .args(["providers", "list"])
+        .args(args)
+        .output()
+        .unwrap());
+    let entries = listed["providers"].as_array().unwrap();
+    assert!(
+        entries
+            .iter()
+            .all(|p| matches!(p["name"].as_str(), Some("touchid" | "yubikey1" | "ready")))
+    );
+    assert!(
+        entries
+            .iter()
+            .any(|p| p["name"] == "yubikey1" && p["status"] == "not_provisioned")
+    );
+    assert!(
+        entries
+            .iter()
+            .any(|p| p["name"] == "ready" && p["status"] == "provisioned")
+    );
+    let out = cmd(dir)
+        .args(["s", "enroll", "yubikey1"])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stdout).contains("seccy providers provision yubikey1"));
+    let result = ok(cmd(dir)
+        .args(["providers", "provision", "ready"])
+        .args(args)
+        .output()
+        .unwrap());
+    assert_eq!(result["providers"][0]["status"], "provisioned");
+    assert!(!dir.join("seccy.toml").exists());
+}
+
+#[test]
+fn enrollment_does_not_treat_a_public_recipient_as_a_configured_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let binding = envelope::from_identity(&identity())
+        .unwrap()
+        .replace("seccy-se1:", envelope::PIV_RECIPIENT);
+    ok(cmd(dir)
+        .args(["s", "recipients", "add", "unconfigured", &binding, "--json"])
+        .output()
+        .unwrap());
+    let file = dir.join("seccy.toml");
+    let before = fs::read(&file).unwrap();
+    fs::write(
+        dir.join("prefs.toml"),
+        "[secrets]\ndefault_provider=['touchid','unconfigured']",
+    )
+    .unwrap();
+    for selector in [
+        vec!["unconfigured"],
+        vec!["-i", "unconfigured"],
+        vec!["-c", "prefs.toml"],
+    ] {
+        let out = cmd(dir)
+            .args(["s", "enroll", "--json"])
+            .args(selector)
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        assert!(
+            String::from_utf8_lossy(&out.stdout)
+                .contains("unconfigured enrollment identity unconfigured")
+        );
+        assert_eq!(fs::read(&file).unwrap(), before);
+    }
+}
+
+#[test]
+fn mixed_piv_file_encrypts_offline_and_rejects_an_unaddressed_bootstrap_identity() {
+    use p256::elliptic_curve::sec1::ToEncodedPoint;
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let mac = initialize(dir);
+    let binding = |n| {
+        format!(
+            "{}{}",
+            envelope::PIV_RECIPIENT,
+            B64.encode(
+                p256::SecretKey::from_slice(&[n; 32])
+                    .unwrap()
+                    .public_key()
+                    .to_encoded_point(false)
+            )
+        )
+    };
+    let piv = binding(2);
+    ok(cmd(dir)
+        .args(["s", "recipients", "add", "portable", &piv, "--json"])
+        .output()
+        .unwrap());
+    set(dir, "TOKEN", b"mixed recipients");
+    let doc: toml::Value =
+        toml::from_str(&fs::read_to_string(dir.join("seccy.toml")).unwrap()).unwrap();
+    let ciphertext = doc["secrets"]["TOKEN"]["value"].as_str().unwrap();
+    assert!(ciphertext.starts_with("seccy:secrets:v2:"));
+    let env = envelope::Envelope::parse(ciphertext, "TOKEN").unwrap();
+    env.matches(&[mac.clone(), piv.clone()]).unwrap();
+    assert!(
+        env.matches(&[mac, piv.replace(envelope::PIV_RECIPIENT, "seccy-se1:")])
+            .is_err()
+    );
+    fs::write(
+        dir.join("bootstrap.toml"),
+        format!(
+            "[keys.recovery]\nkind='piv'\nuse='secrets'\nbind='{}'\n",
+            binding(3)
+        ),
+    )
+    .unwrap();
+    let out = cmd(dir)
+        .env("SECCY_IDENTITY", "recovery")
+        .args([
+            "s",
+            "get",
+            "TOKEN",
+            "-c",
+            "bootstrap.toml",
+            "-i",
+            "wrong",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let error: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(
+        error["error"].as_str().unwrap().contains("not a recipient"),
+        "{error}"
+    );
+    assert!(!dir.join("state/seccy/state.toml").exists());
+}
 fn set(dir: &Path, name: &str, bytes: &[u8]) {
     let mut c = cmd(dir)
         .args(["s", "set", name, "--from-stdin", "--json"])
@@ -52,6 +201,42 @@ fn set(dir: &Path, name: &str, bytes: &[u8]) {
         .unwrap();
     c.stdin.take().unwrap().write_all(bytes).unwrap();
     ok(c.wait_with_output().unwrap());
+}
+
+/// Interactive: tests a disposable secret and an existing slot only. No token
+/// write or provisioning. Real user must enter the PIN and touch twice.
+#[test]
+#[ignore = "requires an enrolled physical PIV token, macOS GUI and SECCY_PIV_TEST_BIND"]
+fn physical_piv_bootstrap_without_agent_or_registry() {
+    let binding =
+        std::env::var("SECCY_PIV_TEST_BIND").expect("set the expected slot 9d public binding");
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    ok(cmd(dir)
+        .args(["s", "recipients", "add", "recovery", &binding, "--json"])
+        .output()
+        .unwrap());
+    fs::write(
+        dir.join("bootstrap.toml"),
+        "[secrets]\ndefault_provider=['recovery','touchid']\n",
+    )
+    .unwrap();
+    let clear = b"bootstrap-test\0\n";
+    set(dir, "TOKEN", clear);
+    for selector in [vec!["-i", "recovery"], vec![]] {
+        let output = cmd(dir)
+            .args(["s", "get", "TOKEN", "-c", "bootstrap.toml"])
+            .args(selector)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout, clear);
+    }
+    assert!(!dir.join("state/seccy/state.toml").exists());
 }
 fn mock_agent(
     dir: &Path,
@@ -68,6 +253,7 @@ fn mock_agent(
     fs::set_permissions(&paths.state, fs::Permissions::from_mode(0o700)).unwrap();
     let key = identity();
     let state = seccy_core::state::State {
+        touchid: None,
         keys: [(
             key.name.clone(),
             seccy_core::state::Record {
@@ -535,22 +721,26 @@ fn reencrypt_failure_is_atomic_and_success_updates_recipients() {
     let server = mock_agent(dir, vec![Ok(b"a".to_vec()), Ok(b"b".to_vec())]);
     assert_eq!(
         ok(cmd(dir)
-            .args(["s", "reencrypt", "--recipient", "other", "--json"])
+            .args(["s", "reencrypt", "--json"])
             .output()
             .unwrap())["count"],
         2
     );
     server.join().unwrap();
     assert_ne!(fs::read(dir.join("seccy.toml")).unwrap(), before);
+    let listing = ok(cmd(dir).args(["s", "list", "--json"]).output().unwrap());
+    assert_eq!(listing["secrets"][0]["recipients"], json!(["mac", "other"]));
     let out = cmd(dir)
         .args(["s", "recipients", "remove", "other", "--json"])
         .output()
         .unwrap();
     assert!(!out.status.success());
+    let server = mock_agent(dir, vec![Ok(b"a".to_vec()), Ok(b"b".to_vec())]);
     ok(cmd(dir)
         .args(["s", "recipients", "remove", "mac", "--json"])
         .output()
         .unwrap());
+    server.join().unwrap();
     let listing = ok(cmd(dir).args(["s", "list", "--json"]).output().unwrap());
     assert_eq!(listing["secrets"][0]["recipients"], json!(["other"]));
     let out = cmd(dir)
@@ -964,16 +1154,14 @@ fn reset_accepts_global_and_explicit_scope_without_exposing_values() {
     let before = fs::read(&local).unwrap();
     let global_before = fs::read(&global).unwrap();
     for scope in [vec!["--global"], vec!["--secrets", local.to_str().unwrap()]] {
-        for extras in [vec!["--yes"], vec!["--yes", "--recipient", "missing"]] {
-            let output = cmd(cwd)
-                .args(["secrets", "reset", "--json"])
-                .args(&scope)
-                .args(extras)
-                .output()
-                .unwrap();
-            assert!(!output.status.success());
-            assert!(String::from_utf8_lossy(&output.stdout).contains("recipient"));
-        }
+        let output = cmd(cwd)
+            .args(["secrets", "reset", "--json"])
+            .args(&scope)
+            .args(["--yes", "--recipient", "missing"])
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert_eq!(output.status.code(), Some(2));
         assert_eq!(fs::read(&local).unwrap(), before);
         assert_eq!(fs::read(&global).unwrap(), global_before);
     }
@@ -987,24 +1175,13 @@ fn reset_named_secret_from_environment_preserves_other_values_and_rejects_missin
     write_scope(&file, &[("FIRST", "old"), ("SECOND", "keep")]);
     let before = fs::read(&file).unwrap();
     for args in [
-        vec![
-            "s",
-            "reset",
-            "--from-env",
-            "NEW_TOKEN",
-            "--recipient",
-            "mac",
-            "--yes",
-            "--json",
-        ],
+        vec!["s", "reset", "--from-env", "NEW_TOKEN", "--yes", "--json"],
         vec![
             "s",
             "reset",
             "FIRST",
             "--from-env",
             "MISSING_TOKEN",
-            "--recipient",
-            "mac",
             "--yes",
             "--json",
         ],
@@ -1014,8 +1191,6 @@ fn reset_named_secret_from_environment_preserves_other_values_and_rejects_missin
             "UNKNOWN",
             "--from-env",
             "NEW_TOKEN",
-            "--recipient",
-            "mac",
             "--yes",
             "--json",
         ],
@@ -1038,8 +1213,6 @@ fn reset_named_secret_from_environment_preserves_other_values_and_rejects_missin
                 "FIRST",
                 "--from-env",
                 "NEW_TOKEN",
-                "--recipient",
-                "mac",
                 "--yes",
                 "--json",
             ])

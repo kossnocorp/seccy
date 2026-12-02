@@ -8,7 +8,7 @@ use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
 };
-use toml_edit::{DocumentMut, InlineTable, Item, Value};
+use toml_edit::{DocumentMut, InlineTable, Item, Table, TableLike, Value};
 
 const MAX_FILE: u64 = 16 * 1024 * 1024;
 
@@ -311,7 +311,7 @@ impl Config {
                 "at most 32 recipients are supported"
             );
         }
-        self.target_doc()["recipients"][name] = toml_edit::value(public);
+        write_public(self.target_doc(), name, public);
         self.recipients.insert(name.into(), public.into());
         Ok(())
     }
@@ -319,17 +319,42 @@ impl Config {
         // Persist public dependencies too: a project file remains portable and --file works.
         for alias in &secret.recipients {
             let public = self.recipients[alias].clone();
-            self.target_doc()["recipients"][alias] = toml_edit::value(public);
+            write_public(self.target_doc(), alias, &public);
         }
-        let recipients = secret
-            .recipients
-            .iter()
-            .map(|s| Value::from(s.as_str()))
-            .collect::<toml_edit::Array>();
-        let mut entry = InlineTable::new();
-        entry.insert("recipients", Value::Array(recipients));
-        entry.insert("value", Value::from(secret.value.as_str()));
-        self.target_doc()["secrets"][name] = Item::Value(Value::InlineTable(entry));
+        let secrets = section(self.target_doc(), "secrets");
+        let entry = secrets
+            .entry(name)
+            .or_insert(Item::Value(Value::InlineTable(InlineTable::new())))
+            .as_table_like_mut()
+            .expect("validated secret entry");
+        let recipients = entry
+            .entry("recipients")
+            .or_insert(toml_edit::value(toml_edit::Array::new()))
+            .as_array_mut()
+            .expect("validated recipients array");
+        recipients.retain(|v| {
+            secret
+                .recipients
+                .iter()
+                .any(|s| Some(s.as_str()) == v.as_str())
+        });
+        for alias in &secret.recipients {
+            if !recipients
+                .iter()
+                .any(|v| v.as_str() == Some(alias.as_str()))
+            {
+                recipients.push(alias.as_str());
+            }
+        }
+        let item = entry
+            .entry("value")
+            .or_insert(toml_edit::value(secret.value.as_str()));
+        if item.as_str() != Some(secret.value.as_str()) {
+            let v = item.as_value_mut().expect("validated ciphertext string");
+            let decor = v.decor().clone();
+            *v = Value::from(secret.value.as_str());
+            *v.decor_mut() = decor;
+        }
     }
     pub fn save(&self) -> Result<()> {
         // Detect edits while a hardware prompt was open, including inherited sources.
@@ -362,6 +387,55 @@ impl Config {
         fs::File::open(parent)?.sync_all()?;
         Ok(())
     }
+}
+
+/// Explicitly create section headers: indexing a missing nested item in
+/// toml_edit would instead create one ever-growing inline table.
+fn section<'a>(doc: &'a mut DocumentMut, name: &str) -> &'a mut dyn TableLike {
+    if !doc.contains_key(name) {
+        let mut table = Table::new();
+        if doc.is_empty()
+            && let Some(header) = doc.trailing().as_str().filter(|s| !s.is_empty())
+        {
+            table.decor_mut().set_prefix(if header.ends_with('\n') {
+                header.to_owned()
+            } else {
+                format!("{header}\n")
+            });
+            doc.set_trailing("");
+        }
+        doc.insert(name, Item::Table(table));
+    } else if let Some(inline) = doc[name].as_inline_table() {
+        // Expand the old single-line representation. Leave deliberately
+        // multiline inline tables (which may contain comments) as written.
+        let mut inline = inline.clone();
+        let suffix = inline.decor().suffix().cloned();
+        inline.decor_mut().clear();
+        if !inline.to_string().contains('\n') {
+            let mut key = doc.key_mut(name).expect("existing section");
+            let prefix = key.leaf_decor().prefix().cloned();
+            key.leaf_decor_mut().clear();
+            let mut table = inline.into_table();
+            table.set_position(0);
+            if let Some(prefix) = prefix.filter(|p| p.as_str() != Some("")) {
+                table.decor_mut().set_prefix(prefix);
+            }
+            if let Some(suffix) = suffix {
+                table.decor_mut().set_suffix(suffix);
+            }
+            doc[name] = Item::Table(table);
+        }
+    }
+    doc[name]
+        .as_table_like_mut()
+        .expect("validated secrets file section")
+}
+
+fn write_public(doc: &mut DocumentMut, alias: &str, public: &str) {
+    // Existing public aliases were checked for conflicts at load/insertion.
+    section(doc, "recipients")
+        .entry(alias)
+        .or_insert_with(|| toml_edit::value(public));
 }
 pub fn valid_id(name: &str) -> bool {
     !name.is_empty()
@@ -420,6 +494,60 @@ mod tests {
         }
     }
     #[test]
+    fn writes_sections_and_expands_legacy_maps_without_reencrypting_siblings() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("seccy.toml");
+        let global = dir.path().join("global.toml");
+        let r = recipient();
+        let old = secret(&r);
+        fs::write(&path, format!("# recipients note\nrecipients = {{ mac = {r:?} }} # public\n# secrets note\nsecrets = {{ TOKEN = {{ recipients = ['mac'], value = {:?} }} }} # encrypted\n",old.value)).unwrap();
+        let mut cfg = Config::load(&global, dir.path(), Some(&path), false).unwrap();
+        let new = Secret {
+            recipients: vec!["mac".into()],
+            value: envelope::encrypt("SECOND", b"two", &[r], |_, _| Ok("test-wrap".into()))
+                .unwrap(),
+        };
+        cfg.put_secret("SECOND", &new);
+        cfg.save().unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(
+            text.contains("# recipients note\n[recipients] # public\nmac ="),
+            "{text}"
+        );
+        assert!(
+            text.contains("# secrets note\n[secrets] # encrypted\nTOKEN ="),
+            "{text}"
+        );
+        assert!(text.contains("\nSECOND = {"), "{text}");
+        let cfg = Config::load(&global, dir.path(), Some(&path), false).unwrap();
+        assert_eq!(cfg.secrets["TOKEN"].value, old.value);
+        assert_eq!(cfg.secrets["SECOND"].value, new.value);
+    }
+
+    #[test]
+    fn update_preserves_block_structure_field_order_and_comments() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("seccy.toml");
+        let r = recipient();
+        let old = secret(&r);
+        let text = format!(
+            "# header\n[recipients]\n'mac' = '{r}' # laptop\n\n[secrets.TOKEN] # token\n# ciphertext\nvalue = {:?} # value note\nrecipients = [\n    'mac', # primary\n] # list note\n",
+            old.value
+        );
+        fs::write(&path, &text).unwrap();
+        let mut cfg =
+            Config::load(&dir.path().join("global"), dir.path(), Some(&path), false).unwrap();
+        cfg.put_recipient("mac", &r).unwrap();
+        let new = secret(&r);
+        cfg.put_secret("TOKEN", &new);
+        cfg.save().unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            text.replace(&old.value, &new.value)
+        );
+    }
+
+    #[test]
     fn discovery_overlay_portability_and_atomic_conflict_detection() {
         let dir = tempfile::tempdir().unwrap();
         let global = dir.path().join("global.toml");
@@ -438,7 +566,8 @@ mod tests {
         config.put_secret("TOKEN", &secret(&r));
         config.save().unwrap();
         let text = fs::read_to_string(&config.target).unwrap();
-        assert!(text.contains("# preserve project comment"));
+        assert!(text.starts_with("# preserve project comment\n[recipients]\nmac = "));
+        assert!(text.contains("\n\n[secrets]\nTOKEN = {"));
         assert!(!text.contains("keep global"));
         let isolated = Config::load(&global, &child, Some(&config.target), false).unwrap();
         assert!(isolated.secrets.contains_key("TOKEN"));

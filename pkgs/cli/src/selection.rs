@@ -52,6 +52,22 @@ fn byte(file: &mut File) -> Result<u8> {
 }
 
 pub fn choose(items: &[String], label: &str, output: &crate::Output) -> Result<usize> {
+    Ok(pick(items, label, output, false)?[0])
+}
+
+pub fn choose_many(items: &[String], label: &str, output: &crate::Output) -> Result<Vec<usize>> {
+    if items.len() == 1 {
+        return Ok(vec![0]);
+    }
+    pick(items, label, output, true)
+}
+
+fn pick(
+    items: &[String],
+    label: &str,
+    output: &crate::Output,
+    multiple: bool,
+) -> Result<Vec<usize>> {
     ensure!(!items.is_empty(), "no {label} available");
     ensure!(
         !output.structured(),
@@ -93,16 +109,18 @@ pub fn choose(items: &[String], label: &str, output: &crate::Output) -> Result<u
         .map(|s| {
             s.chars()
                 .flat_map(char::escape_default)
-                .take(width - 5)
+                .take(width - 9)
                 .collect::<String>()
         })
         .collect::<Vec<_>>();
     write!(
         tty.file,
-        "Select {label} (Up/Down, Enter; Esc cancels)\r\n\x1b[?25l"
+        "Select {label} (Up/Down, {}Enter; Esc cancels)\r\n\x1b[?25l",
+        if multiple { "Space toggles, " } else { "" }
     )?;
     let rows = items.len().min(8);
     let mut selected: usize = 0;
+    let mut checked = vec![false; items.len()];
     let mut first = true;
     loop {
         if !first {
@@ -113,14 +131,25 @@ pub fn choose(items: &[String], label: &str, output: &crate::Output) -> Result<u
         for (i, label) in labels.iter().enumerate().skip(start).take(rows) {
             write!(
                 tty.file,
-                "\r\x1b[2K{} {}\r\n",
+                "\r\x1b[2K{} {}{}\r\n",
                 if selected == i { ">" } else { " " },
+                if !multiple {
+                    ""
+                } else if checked[i] {
+                    "[x] "
+                } else {
+                    "[ ] "
+                },
                 label
             )?;
         }
         tty.file.flush()?;
         match byte(&mut tty.file)? {
-            b'\r' | b'\n' => return Ok(selected),
+            b'\r' | b'\n' if !multiple => return Ok(vec![selected]),
+            b'\r' | b'\n' if checked.iter().any(|x| *x) => {
+                return Ok((0..items.len()).filter(|i| checked[*i]).collect());
+            }
+            b' ' if multiple => checked[selected] = !checked[selected],
             3 | 4 | 26 | b'q' => anyhow::bail!("selection cancelled"),
             b'k' => selected = selected.checked_sub(1).unwrap_or(items.len() - 1),
             b'j' => selected = (selected + 1) % items.len(),

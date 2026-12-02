@@ -12,3 +12,5 @@
 "http:https://raw.githubusercontent.com/marella/material-design-icons/refs/heads/main/svg/filled/lock_open.svg" = "sha256:2dd4fba1808dbc69284a4413054386e63c7e097937252d5f3de424d62d637cac"
 "http:https://raw.githubusercontent.com/marella/material-design-icons/refs/heads/main/svg/filled/password.svg" = "sha256:8680c375bd45c671e00e1af4b9e6a92ac4dad8ef69e41ee464c408d2f9040eef"
 "http:https://raw.githubusercontent.com/marella/material-design-icons/refs/heads/main/svg/filled/sell.svg" = "sha256:223631f1981f19cf8834907e7afff65a97ba9f845c934aa6343c1944a706e44b"
+"http:https://raw.githubusercontent.com/marella/material-symbols/refs/heads/main/svg/600/sharp/check_circle-fill.svg" = "sha256:f2ebc169047cb7770f0c11f95664011c28a795d99429a754f9bb46802e25ec9c"
+"http:https://raw.githubusercontent.com/marella/material-symbols/refs/heads/main/svg/600/sharp/security_key-fill.svg" = "sha256:0041bacf6bdf4872b8b122ea53034ee2de77323ac1fb28302eed659a922df2f8"

@@ -175,7 +175,15 @@ pub struct Experimental {
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+pub struct SecretsPreferences {
+    pub default_provider: Option<Many<String>>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Config {
+    #[serde(default)]
+    pub secrets: SecretsPreferences,
     #[serde(default)]
     pub experimental: Experimental,
     pub log_level: Option<String>,
@@ -232,16 +240,17 @@ pub fn catalog() -> Vec<Capability> {
         kind,
         status: match kind {
             "secure-enclave" | "tpm-fido2-hmac" => "implemented",
+            "piv" => "portable-secrets",
             "fido2-hmac-secret" | "fido2-wrapped-key" => "candidate",
             _ => "planned",
         },
         platform: match kind {
-            "secure-enclave" => Some("macos"),
+            "secure-enclave" | "piv" => Some("macos"),
             "tpm-fido2-hmac" => Some("linux"),
             _ => None,
         },
         preview: kind.contains("preview-sign"),
-        managed_secrets: kind == "secure-enclave",
+        managed_secrets: matches!(kind, "secure-enclave" | "piv"),
     })
     .collect()
 }
@@ -300,6 +309,14 @@ impl Config {
         Ok(c)
     }
     pub fn validate(&self) -> Result<()> {
+        if let Some(defaults) = &self.secrets.default_provider {
+            ensure!(
+                !defaults.0.is_empty()
+                    && defaults.0.len() <= 32
+                    && defaults.0.iter().all(|s| valid_handle(s)),
+                "secrets.default_provider must contain 1–32 distinct key handles"
+            );
+        }
         validate_email(self.email.as_deref(), "email")?;
         ensure!(
             self.keys.len() <= 128 && self.providers.len() <= 128 && self.auth.len() <= 128,
@@ -494,7 +511,7 @@ impl Config {
         if let Some(algorithm) = &p.algorithm {
             ensure!(
                 algorithm == "p256"
-                    && matches!(p.kind.as_str(), "secure-enclave" | "tpm-fido2-hmac"),
+                    && matches!(p.kind.as_str(), "secure-enclave" | "tpm-fido2-hmac" | "piv"),
                 "algorithm selection is not supported for this provider"
             );
         }
@@ -597,6 +614,42 @@ impl Config {
     }
     pub fn resolve(&self, name: &str) -> Result<Resolved> {
         self.resolve_for(name, std::env::consts::OS, &hostname()?)
+    }
+    /// Portable attached identities never enter the machine key store.
+    pub fn piv_binding(&self, name: &str, policy: &Resolved) -> Result<Option<&str>> {
+        let binding = self.configured_piv_binding(name, policy)?;
+        ensure!(
+            policy.kind != "piv" || binding.is_some(),
+            "provider {name} is not provisioned; run seccy providers provision {name}"
+        );
+        Ok(binding)
+    }
+    /// Inspect a valid PIV declaration without requiring an attached binding.
+    pub fn configured_piv_binding(&self, name: &str, policy: &Resolved) -> Result<Option<&str>> {
+        if policy.kind != "piv" {
+            return Ok(None);
+        }
+        ensure!(
+            cfg!(target_os = "macos"),
+            "direct PIV secrets require macOS"
+        );
+        let key = self.keys.get(name).context("unknown PIV key")?;
+        ensure!(
+            key.uses.as_ref().is_some_and(|u| u.0 == [Use::Secrets])
+                && policy.mode == Mode::Prompt
+                && policy.verify.as_deref().is_none_or(|p| p == "pin-touch")
+                && policy.slot.as_deref().is_none_or(|s| s == "9d"),
+            "direct PIV supports only use=secrets, pin-touch and slot 9d"
+        );
+        let Some(binding) = key.bind.as_deref() else {
+            return Ok(None);
+        };
+        ensure!(
+            binding.starts_with(crate::envelope::PIV_RECIPIENT),
+            "expected a slot 9d PIV binding"
+        );
+        crate::envelope::point(binding)?;
+        Ok(Some(binding))
     }
     pub fn effective_email(&self, name: &str) -> Option<&str> {
         self.keys

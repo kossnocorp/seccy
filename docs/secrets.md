@@ -2,7 +2,8 @@
 
 `seccy secrets` (alias `seccy s`) manages encrypted values using multiple public
 recipients. This initial implementation is available only on macOS. Decryption
-uses a provisioned Secure Enclave key through the running, signed Seccy agent.
+uses a provisioned Secure Enclave key through the running, signed Seccy agent,
+or an explicitly selected [portable PIV key](providers/piv.md) without an agent.
 Encryption needs only public recipients, not a local private key or running agent.
 
 ## Start
@@ -20,7 +21,16 @@ seccy s get -s ~/code/project/seccy.toml DATABASE_URL
 seccy s exec DATABASE_URL -- ./application
 ```
 
-`enroll` without a key shows an arrow-key picker of registered prompt keys. It marks
+`enroll` without a key enrolls every `[secrets].default_provider` in order. With
+no defaults it offers eligible configured keys and built-in Touch ID: one is
+selected automatically; for several, toggle choices with Space and confirm
+with Enter. Register each PIV identity once with `seccy providers add yubikey1
+--piv`, then use `seccy s enroll yubikey1` per project. A connected token or
+an alias already present in a secrets file cannot by itself authorize enrollment. Insert each selected
+token when requested; enrollment saves the recipient file once after all
+selected keys succeed. Use `seccy providers provision touchid` to prepare the
+built-in biometric identity before running `seccy s enroll touchid`.
+For a machine key it marks
 the selected key `secrets = true` in Seccy's internal registry and adds its public
 recipient to the active secrets file. `seccy list --json` and `get --json` expose
 that marker. It does not create a private key, change its hardware ACL, or remove
@@ -122,13 +132,13 @@ still belongs in the global `config.toml`.
 ```sh
 seccy s recipients list
 seccy s recipients add teammate 'seccy-se1:...'
-seccy s set TOKEN --recipient macbook --recipient teammate
+seccy s set TOKEN
 seccy s enroll backup --name backup_mac
 seccy s reencrypt
 ```
 
-By default `set` and `reencrypt` encrypt to **all effective recipients**. Use
-repeated `--recipient ALIAS` to select a subset. Every selected recipient can
+`set`, `reencrypt`, and `reset` always encrypt to **all effective recipients**.
+Enroll recipients first; `--recipient` overrides are not accepted. Every recipient can
 independently decrypt; this is not threshold encryption. The limit is 32 distinct
 public keys. Two aliases for the same public key cannot both be selected.
 
@@ -138,30 +148,38 @@ Every decryption has its own authorization. All operations must succeed before
 one atomic file replacement; cancellation leaves the original file unchanged.
 
 ```sh
-seccy s reencrypt --recipient backup_mac --recipient teammate
 seccy s recipients remove macbook
 ```
 
-A recipient cannot be removed while referenced by an effective secret. Re-encrypt
-to the remaining recipients first. To manage an ancestor/user file explicitly,
+Removing a referenced recipient re-encrypts affected active-file secrets for
+all remaining recipients before a single atomic save. Removing the last
+recipient of a secret is rejected. To manage an ancestor/user file explicitly,
 use `--secrets`/`--global`. Removing a recipient cannot revoke old ciphertext copies:
 rotate the underlying credential if its previous recipient was compromised.
 Enroll a second hardware recipient before losing or deleting the first device's
 key. Public metadata alone cannot recover secrets. Key replacement changes the
 fingerprint and does not restore access to existing ciphertext.
 
-Decryption automatically selects a registered, explicitly enrolled prompt key
+Set an ordered default in key config (`config.toml` or its local overlay):
+
+```toml
+[secrets]
+default_provider = ["yubikey1", "yubikey2", "touchid"] # or "touchid"
+```
+
+For each secret, the first addressed and available default wins. A missing
+token may be skipped before prompting; cancellation, ambiguous bindings,
+policy errors or failed authorization never switch keys. With no defaults,
+decryption automatically selects a registered, explicitly enrolled prompt key
 whose fingerprint occurs in the envelope. If several match, selection is
 lexicographic by local key name; use `-i KEY` / `--identity KEY` to choose another. Cancellation
 or failure does not silently try other identities or weaker policies.
 
 `SECCY_IDENTITY` takes precedence over `-i` / `--identity`. The value is the logical
-key handle from `[keys.<handle>]` (for example `auth2`), not a recipient alias,
-fingerprint, or hardware credential ID. Selection applies to decryption in `get`,
-`exec`, and `reencrypt`; it does not change encryption recipients or the key passed
-to `enroll`. An empty environment value is an error; unset it to restore flag or
-automatic selection. Currently the selected key must already be enrolled for
-secrets on this machine.
+key handle, `touchid`, or an enrolled public recipient alias. Selection applies
+to `get`, `exec`, `reencrypt`, and recipient removal when it needs to decrypt.
+Enrollment accepts a positional key or `-i` and rejects conflicting selections.
+An empty environment value is an error. Portable PIV keys need no local registry.
 
 The authorization prompt says `Decrypt secret SECRET_VAR?` and identifies the key
 and requesting process chain. It never displays the secret value. Signing and SSH
@@ -338,10 +356,9 @@ available. Copy the emitted public recipient to the recovery machine using
 If another recipient can decrypt, run on that machine:
 
 ```sh
-seccy secrets reencrypt --secrets ./seccy.toml --recipient replacement --identity working-key
+seccy secrets reencrypt --secrets ./seccy.toml --identity working-key
 ```
 
-Select all recipients you want to keep with repeated `--recipient` flags.
 Distribute the re-encrypted file back to the rebuilt machine and verify it there.
 For local retained generations, automatic selection matches ciphertext
 fingerprints and prefers active matching generations. `--identity secrets`
@@ -353,15 +370,15 @@ backups that need them have been considered.
 If no recipient can decrypt, replace every value in the selected file:
 
 ```sh
-seccy secrets reset --global --recipient replacement
-seccy secrets reset TOKEN --global --recipient replacement
-seccy secrets reset --secrets ./seccy.toml --recipient replacement
+seccy secrets reset --global
+seccy secrets reset TOKEN --global
+seccy secrets reset --secrets ./seccy.toml
 ```
 
 To read one replacement value from an environment variable:
 
 ```sh
-seccy secrets reset TOKEN --global --recipient replacement --from-env NEW_TOKEN
+seccy secrets reset TOKEN --global --from-env NEW_TOKEN
 ```
 
 This reads `NEW_TOKEN` from the command's environment; an unset variable is an
@@ -369,8 +386,7 @@ error, and an empty value is preserved. `--from-env` requires a secret name.
 Confirmation is still required unless `--yes` is supplied. `SECCY_IDENTITY`
 selects decryption identities and does not select reset's encryption recipients.
 
-Use the recipient alias printed by enrollment in place of `replacement`.
-`reset` requires explicit recipients, confirms replacement, and prompts without
+`reset` uses all enrolled recipients, confirms replacement, and prompts without
 echo for each selected secret. Pass a secret name to replace only that definition;
 omit it to replace every secret in the active file. It does not need the old private key or
 running agent. All prompts and encryptions must succeed before a single atomic

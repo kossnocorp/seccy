@@ -17,6 +17,8 @@ pub struct SecretsArgs {
 }
 #[derive(Subcommands)]
 pub enum SecretsCommand {
+    /// Read public bindings from eligible, already-generated PIV slot 9d keys (macOS)
+    PivRecipients(crate::Empty),
     /// Set an encrypted secret; prompt without terminal echo by default
     Set(SetArgs),
     /// List secret names and recipients without decrypting
@@ -29,7 +31,7 @@ pub enum SecretsCommand {
     /// Enroll an existing prompt key for managed secrets and add its public recipient
     Enroll(EnrollArgs),
     /// Re-encrypt active-file secrets to the current recipients, atomically
-    Reencrypt(RecipientsArgs),
+    Reencrypt(crate::Empty),
     /// Re-enter one or all active-file secrets and atomically encrypt to selected recipients
     Reset(ResetSecretsArgs),
     /// Remove a secret from the active file
@@ -44,14 +46,6 @@ pub struct SetArgs {
     pub from_file: Option<PathBuf>,
     #[usage(long)]
     pub from_stdin: bool,
-    /// Recipient alias; repeat to select several (defaults to all)
-    #[usage(long, var)]
-    pub recipient: Vec<String>,
-}
-#[derive(Args)]
-pub struct RecipientsArgs {
-    #[usage(long, var)]
-    pub recipient: Vec<String>,
 }
 #[derive(Args)]
 pub struct NameArgs {
@@ -93,9 +87,6 @@ pub struct ResetSecretsArgs {
     /// Read the replacement from an environment variable (requires a secret name)
     #[usage(long)]
     pub from_env: Option<String>,
-    /// Replacement recipient aliases (required; repeat for multiple recipients)
-    #[usage(long, var)]
-    pub recipient: Vec<String>,
     /// Skip replacement confirmation; values are still prompted without echo
     #[usage(short = 'y', long)]
     pub yes: bool,
