@@ -89,8 +89,8 @@ fn read_secret(reader: impl Read) -> Result<Zeroizing<Vec<u8>>> {
     ensure!(bytes.len() <= envelope::MAX_SECRET, "secret exceeds 64 KiB");
     Ok(bytes)
 }
-fn recipients(config: &Config) -> Result<(Vec<String>, Vec<String>)> {
-    let names: Vec<_> = config.recipients.keys().cloned().collect();
+fn recipients(config: &Config, secret: &str) -> Result<(Vec<String>, Vec<String>)> {
+    let names = config.recipient_policy(secret).to_vec();
     ensure!(
         !names.is_empty(),
         "no recipients; use secrets enroll or recipients add first"
@@ -113,7 +113,7 @@ fn enrollment_candidates(state: &State) -> Vec<String> {
         .iter()
         .filter(|(_, record)| {
             !record.retired
-                && record.mode == Mode::Prompt
+                && record.pinned_policy().kind == "secure-enclave"
                 && record
                     .uses
                     .as_ref()
@@ -153,7 +153,7 @@ fn local_match(state: &State, env: &envelope::Envelope, key: &str) -> Result<Opt
         .iter()
         .filter(|(name, r)| {
             r.secrets
-                && r.mode == Mode::Prompt
+                && r.pinned_policy().kind == "secure-enclave"
                 && r.fingerprint
                     .as_ref()
                     .is_some_and(|f| env.wrapped.contains_key(f))
@@ -205,6 +205,49 @@ fn managed_entry(name: &str, secret: &Secret, config: &Config) -> serde_json::Va
     json!({"name": name, "value": secret.value, "source": config.origins.get(name).map(|p| p.to_string_lossy()), "aliases": aliases})
 }
 
+fn selected_handle<'a>(
+    selected: Option<&'a str>,
+    key_config: &'a seccy_core::Config,
+    paths: &Paths,
+    state: &State,
+    envelope: &envelope::Envelope,
+) -> Result<Option<&'a str>> {
+    Ok(match (selected, &key_config.identity) {
+        (None, Some(defaults)) => Some(first_available(
+            &defaults.0,
+            envelope,
+            |h| piv_for(h, key_config),
+            seccy_macos::piv::probe_bindings,
+            |h| {
+                let Some(local) = local_match(state, envelope, h)? else {
+                    return Ok(false);
+                };
+                check_configured_identity(key_config, state, &local)?;
+                Ok(paths.runtime.join("secrets.sock").try_exists()?
+                    && state
+                        .identity(&seccy_macos::SecureEnclave, &local)?
+                        .is_some())
+            },
+        )?),
+        _ => selected,
+    })
+}
+
+fn machine_identity(
+    selected: Option<&str>,
+    state: &State,
+    envelope: &envelope::Envelope,
+    key_config: &seccy_core::Config,
+) -> Result<String> {
+    let identity = match selected {
+        Some(key) => local_match(state, envelope, key)?
+            .context("no enrolled local key matches this secret and identity")?,
+        None => select_identity(state, envelope, None)?,
+    };
+    check_configured_identity(key_config, state, &identity)?;
+    Ok(identity)
+}
+
 fn decrypt(
     name: &str,
     secret: &Secret,
@@ -215,25 +258,7 @@ fn decrypt(
     let paths = Paths::from_env()?;
     let state = State::load(&paths)?;
     let envelope = envelope::Envelope::parse(&secret.value, name)?;
-    let selected = match (selected, &key_config.identity) {
-        (None, Some(defaults)) => Some(first_available(
-            &defaults.0,
-            &envelope,
-            |h| piv_for(h, key_config),
-            seccy_macos::piv::probe_bindings,
-            |h| {
-                let Some(local) = local_match(&state, &envelope, h)? else {
-                    return Ok(false);
-                };
-                check_configured_identity(key_config, &state, &local)?;
-                Ok(paths.runtime.join("secrets.sock").try_exists()?
-                    && state
-                        .identity(&seccy_macos::SecureEnclave, &local)?
-                        .is_some())
-            },
-        )?),
-        _ => selected,
-    };
+    let selected = selected_handle(selected, key_config, &paths, &state, &envelope)?;
     if let Some(handle) = selected
         && let Some(binding) = piv_for(handle, key_config)?
     {
@@ -265,12 +290,7 @@ fn decrypt(
     }
     let _lock = crate::inventory::read_lock(&paths)?;
     let state = State::load(&paths)?;
-    let identity = match selected {
-        Some(key) => local_match(&state, &envelope, key)?
-            .context("no enrolled local prompt key matches this secret and identity")?,
-        None => select_identity(&state, &envelope, None)?,
-    };
-    check_configured_identity(key_config, &state, &identity)?;
+    let identity = machine_identity(selected, &state, &envelope, key_config)?;
     drop(_lock);
     let mut response = crate::secrets::request(
         None,
@@ -411,33 +431,49 @@ fn decrypt_batch(
     if names.is_empty() {
         return Ok(Vec::new());
     }
-    if (selected.is_none() && key_config.identity.is_some())
-        || selected
-            .map(|s| piv_for(s, key_config))
-            .transpose()?
-            .flatten()
-            .is_some()
-        || selected == Some("touchid")
-    {
-        return names
-            .iter()
-            .map(|name| decrypt(name, &config.secrets[name], config, selected, key_config))
-            .collect();
-    }
     let paths = Paths::from_env()?;
-    let lock = crate::inventory::read_lock(&paths)?;
+    // Pin an existing registry while resolving all machine generations. Portable-only
+    // projects can run without creating a machine registry or contacting an agent.
+    let lock = paths
+        .state
+        .join("state.toml")
+        .try_exists()?
+        .then(|| crate::inventory::read_lock(&paths))
+        .transpose()?;
     let state = State::load(&paths)?;
     let mut entries = Vec::new();
-    for name in names {
+    let mut portable = Vec::new();
+    let mut machines = Vec::new();
+    for (index, name) in names.iter().enumerate() {
         let secret = &config.secrets[name];
         let envelope = envelope::Envelope::parse(&secret.value, name)?;
-        let identity = select_identity(&state, &envelope, selected)?;
-        check_configured_identity(key_config, &state, &identity)?;
+        let selected = selected_handle(selected, key_config, &paths, &state, &envelope)?;
+        if let Some(handle) = selected
+            && piv_for(handle, key_config)?.is_some()
+        {
+            portable.push((index, name, handle));
+            continue;
+        }
+        let identity = machine_identity(selected, &state, &envelope, key_config)?;
         let mut entry = managed_entry(name, secret, config);
         entry["key"] = identity.into();
         entries.push(entry);
+        machines.push(index);
     }
     drop(lock);
+    let mut result = vec![Zeroizing::new(Vec::new()); names.len()];
+    for (index, name, handle) in portable {
+        result[index] = decrypt(
+            name,
+            &config.secrets[name],
+            config,
+            Some(handle),
+            key_config,
+        )?;
+    }
+    if entries.is_empty() {
+        return Ok(result);
+    }
     let mut response = crate::secrets::request(
         None,
         "decrypt-managed-batch",
@@ -448,15 +484,14 @@ fn decrypt_batch(
         .as_array_mut()
         .context("invalid batch decryption response")?;
     ensure!(
-        values.len() == names.len(),
+        values.len() == machines.len(),
         "invalid batch decryption response"
     );
-    let mut result = Vec::new();
-    for value in values.iter_mut() {
+    for (index, value) in machines.into_iter().zip(values) {
         let encoded = value
             .as_str()
             .context("invalid batch decryption response")?;
-        result.push(Zeroizing::new(B64.decode(encoded)?));
+        result[index] = Zeroizing::new(B64.decode(encoded)?);
         if let serde_json::Value::String(s) = value {
             zeroize::Zeroize::zeroize(s);
         }
@@ -464,7 +499,10 @@ fn decrypt_batch(
     Ok(result)
 }
 pub fn run(
-    mut args: SecretsArgs,
+    SecretsArgs {
+        scope: mut args,
+        command,
+    }: SecretsArgs,
     paths: &Paths,
     global: &std::path::Path,
     output: &Output,
@@ -489,7 +527,7 @@ pub fn run(
     let allow_inherited = args.identity.is_none() && key_config.identity.is_none();
     if let Some(selected) = args.identity.as_deref()
         && matches!(
-            args.command,
+            command,
             SecretsCommand::Get(_) | SecretsCommand::Exec(_) | SecretsCommand::Reencrypt(_)
         )
     {
@@ -523,7 +561,7 @@ pub fn run(
     }
     let cwd = std::env::current_dir()?;
     let mutation = matches!(
-        args.command,
+        command,
         SecretsCommand::Set(_)
             | SecretsCommand::Enroll(_)
             | SecretsCommand::Reencrypt(_)
@@ -563,7 +601,9 @@ pub fn run(
             args.global = false;
         }
     }
-    let mut config = Config::load(global, &cwd, args.file.as_deref(), args.global)?;
+    let profile = args.profile.as_deref().unwrap_or("default");
+    let load = || Config::load_profile(global, &cwd, args.file.as_deref(), args.global, profile);
+    let mut config = load()?;
     let _file_lock = if mutation {
         let parent = config.target.parent().context("invalid secrets path")?;
         if crate::secret_config::global_files(global).contains(&config.target) {
@@ -571,12 +611,36 @@ pub fn run(
         }
         let lock = crate::secret_config::writer_lock(&paths.state, &config.target)?;
         // Reload after locking so concurrent Seccy writers cannot overwrite each other.
-        config = Config::load(global, &cwd, args.file.as_deref(), args.global)?;
+        config = load()?;
         Some(lock)
     } else {
         None
     };
-    match args.command {
+    ensure!(
+        config.memberships.contains_key(profile)
+            || matches!(
+                &command,
+                SecretsCommand::Enroll(_)
+                    | SecretsCommand::Recipients(RecipientArgs {
+                        command: RecipientCommand::Add(_)
+                    })
+            ),
+        "unknown profile {profile}"
+    );
+    if matches!(
+        &command,
+        SecretsCommand::Set(_) | SecretsCommand::Reset(_) | SecretsCommand::Reencrypt(_)
+    ) && config
+        .target_doc()
+        .get("profiles")
+        .and_then(|p| p.get(profile))
+        .and_then(|p| p.get("recipients"))
+        .is_none()
+    {
+        // Snapshot inherited policy alongside public dependencies for isolated -s reads.
+        config.persist_profile()?;
+    }
+    match command {
         SecretsCommand::PivRecipients(_) => {
             let bindings = seccy_macos::piv::recipients()?;
             output.emit(
@@ -585,9 +649,9 @@ pub fn run(
             )?;
         }
         SecretsCommand::List(_) => {
-            let entries: Vec<_> = config.secrets.iter().map(|(name,s)| json!({"name":name,"recipients":s.recipients,"source":config.origins[name]})).collect();
+            let entries: Vec<_> = config.secrets.iter().map(|(name,s)| json!({"name":name,"recipients":s.recipients,"write_recipients":config.recipient_policy(name),"source":config.origins[name]})).collect();
             output.emit(
-                json!({"ok":true,"file":config.target,"secrets":entries}),
+                json!({"ok":true,"file":config.target,"profile":profile,"secrets":entries}),
                 &config
                     .secrets
                     .keys()
@@ -617,7 +681,7 @@ pub fn run(
                 config.secrets.contains_key(&name) || config.secrets.len() < 1024,
                 "at most 1024 secrets are supported"
             );
-            let (names, public) = recipients(&config)?;
+            let (names, public) = recipients(&config, &name)?;
             let plaintext = if let Some(file) = set.from_file {
                 let f = OpenOptions::new()
                     .read(true)
@@ -676,13 +740,19 @@ pub fn run(
             let command = &raw[boundary + 1..];
             ensure!(!command.is_empty(), "exec requires a command");
             ensure!(exec.args.len() >= command.len(), "invalid exec arguments");
-            let names = &exec.args[..exec.args.len() - command.len()];
-            let names: Vec<_> = if names.is_empty() {
-                config.secrets.keys().cloned().collect()
-            } else {
-                names.to_vec()
-            };
-            let mut destinations = BTreeSet::new();
+            let mut names = Vec::new();
+            for bundle in exec.bundles.iter().flat_map(|b| b.split(',')) {
+                let entry = config
+                    .bundles
+                    .get(bundle)
+                    .with_context(|| format!("unknown bundle {bundle} in profile {profile}"))?;
+                names.extend(entry.secrets.iter().cloned());
+            }
+            names.extend_from_slice(&exec.args[..exec.args.len() - command.len()]);
+            if names.is_empty() {
+                names.extend(config.secrets.keys().cloned());
+            }
+            let mut destinations = BTreeMap::new();
             let mut sources = BTreeMap::new();
             let mut order = Vec::new();
             for spec in &names {
@@ -701,10 +771,10 @@ pub fn run(
                     .secrets
                     .get(name)
                     .with_context(|| format!("unknown secret {name}"))?;
-                ensure!(
-                    destinations.insert(slot),
-                    "duplicate exec destination {slot}"
-                );
+                if let Some(previous) = destinations.insert(slot, name) {
+                    ensure!(previous == name, "duplicate exec destination {slot}");
+                    continue;
+                }
                 sources
                     .entry(name)
                     .or_insert_with(|| {
@@ -754,14 +824,13 @@ pub fn run(
                 reset.from_env.is_none() || reset.name.is_some(),
                 "--from-env requires a secret name"
             );
-            let (names, public) = recipients(&config)?;
             let active = reset_targets(&config, reset.name.as_deref())?;
             ensure!(!active.is_empty(), "no secrets in active file");
             let mut env_value = reset.from_env.as_deref().map(secret_from_env).transpose()?;
             crate::inventory::confirm(
                 reset.yes,
                 &format!(
-                    "Replace {} secret values in {}? Existing values will not be recovered. Check the file for other recipients and try reencrypt on a working recipient machine first.",
+                    "Replace {} secret values in {} (profile {profile})? Existing values will not be recovered. Check the file for other recipients and try reencrypt on a working recipient machine first.",
                     active.len(),
                     config.target.display()
                 ),
@@ -769,8 +838,6 @@ pub fn run(
             reset_values(
                 &mut config,
                 &active,
-                &names,
-                &public,
                 |name| {
                     if let Some(value) = env_value.take() {
                         return Ok(value);
@@ -780,13 +847,16 @@ pub fn run(
                 },
                 seccy_macos::wrap_secret_key,
             )?;
+            let recipients: BTreeSet<_> = active
+                .iter()
+                .flat_map(|name| config.recipient_policy(name))
+                .collect();
             output.emit(
-                json!({"ok":true,"count":active.len(),"file":config.target,"recipients":names}),
+                json!({"ok":true,"count":active.len(),"file":config.target,"profile":profile,"recipients":recipients}),
                 &format!("Replaced and encrypted {} secrets", active.len()),
             )?;
         }
         SecretsCommand::Reencrypt(_) => {
-            let (names, public) = recipients(&config)?;
             let active: Vec<_> = config
                 .secrets
                 .iter()
@@ -795,6 +865,7 @@ pub fn run(
                 .collect();
             // All decryptions and encryptions succeed before the single atomic replacement.
             for (name, secret) in &active {
+                let (names, public) = recipients(&config, name)?;
                 let clear = decrypt(name, secret, &config, args.identity.as_deref(), &key_config).with_context(|| format!(
                     "cannot recover {name}; use a working recipient or enroll replacement recipients and run secrets reset to re-enter values"
                 ))?;
@@ -808,8 +879,12 @@ pub fn run(
                 );
             }
             config.save()?;
+            let recipients: BTreeSet<_> = active
+                .iter()
+                .flat_map(|(name, _)| config.recipient_policy(name))
+                .collect();
             output.emit(
-                json!({"ok":true,"count":active.len(),"file":config.target,"recipients":names}),
+                json!({"ok":true,"count":active.len(),"file":config.target,"profile":profile,"recipients":recipients}),
                 &format!("Re-encrypted {} secrets", active.len()),
             )?;
         }
@@ -818,10 +893,7 @@ pub fn run(
                 config.origins.get(&remove.name) == Some(&config.target),
                 "secret is not defined in active file; use --secrets or --global"
             );
-            config.target_doc()["secrets"]
-                .as_table_like_mut()
-                .context("missing secrets table")?
-                .remove(&remove.name);
+            config.secret_table().remove(&remove.name);
             config.save()?;
             output.emit(
                 json!({"ok":true,"name":remove.name,"file":config.target}),
@@ -832,7 +904,7 @@ pub fn run(
             RecipientCommand::List(_) => {
                 let entries = config.recipients.iter().map(|(name,key)|Ok(json!({"name":name,"recipient":key,"fingerprint":envelope::fingerprint(key)?}))).collect::<Result<Vec<_>>>()?;
                 output.emit(
-                    json!({"ok":true,"recipients":entries,"file":config.target}),
+                    json!({"ok":true,"recipients":entries,"file":config.target,"profile":profile,"profile_recipients":config.memberships[profile]}),
                     &config
                         .recipients
                         .iter()
@@ -842,7 +914,7 @@ pub fn run(
                 )?;
             }
             RecipientCommand::Add(add) => {
-                config.put_recipient(&add.name, &add.public_key)?;
+                config.enroll_recipient(&add.name, &add.public_key)?;
                 config.save()?;
                 output.emit(json!({"ok":true,"name":add.name,"recipient":add.public_key,"file":config.target}),"Recipient added; run reencrypt to update existing secrets")?;
             }
@@ -855,29 +927,41 @@ pub fn run(
                         .is_some(),
                     "recipient is not defined in active file"
                 );
-                let remaining: Vec<_> = config
-                    .recipients
-                    .keys()
-                    .filter(|n| *n != &remove.name)
-                    .cloned()
-                    .collect();
-                let public: Vec<_> = remaining
-                    .iter()
-                    .map(|n| config.recipients[n].clone())
-                    .collect();
+                let members = config.memberships.get_mut(profile).unwrap();
+                let member = members.contains(&remove.name);
+                members.retain(|n| n != &remove.name);
                 let mut updates = Vec::new();
                 for (name, secret) in &config.secrets {
-                    if !secret.recipients.contains(&remove.name) {
+                    let pinned = config.overrides.get(name);
+                    if !secret.recipients.contains(&remove.name)
+                        && !pinned.is_some_and(|p| p.contains(&remove.name))
+                    {
                         continue;
                     }
                     ensure!(
                         config.origins[name] == config.target,
                         "recipient is referenced outside the selected file"
                     );
+                    let remaining: Vec<_> = pinned
+                        .unwrap_or(&config.memberships[profile])
+                        .iter()
+                        .filter(|n| *n != &remove.name)
+                        .cloned()
+                        .collect();
                     ensure!(
-                        !public.is_empty(),
+                        !remaining.is_empty(),
                         "cannot remove the last recipient of {name}"
                     );
+                    let public = remaining
+                        .iter()
+                        .map(|n| {
+                            config
+                                .recipients
+                                .get(n)
+                                .cloned()
+                                .with_context(|| format!("unknown recipient {n}"))
+                        })
+                        .collect::<Result<Vec<_>>>()?;
                     let clear =
                         decrypt(name, secret, &config, args.identity.as_deref(), &key_config)?;
                     updates.push((
@@ -893,13 +977,22 @@ pub fn run(
                         },
                     ));
                 }
+                ensure!(
+                    member || !updates.is_empty(),
+                    "recipient not used by profile {profile}"
+                );
                 for (name, secret) in updates {
                     config.put_secret(&name, &secret);
                 }
-                let removed = config.target_doc()["recipients"]
-                    .as_table_like_mut()
-                    .and_then(|t| t.remove(&remove.name));
-                ensure!(removed.is_some(), "recipient is not defined in active file");
+                config.persist_profile()?;
+                // Another profile may need the public binding even for an old
+                // envelope whose desired membership has since changed.
+                if config.memberships.len() == 1 {
+                    config.target_doc()["recipients"]
+                        .as_table_like_mut()
+                        .unwrap()
+                        .remove(&remove.name);
+                }
                 config.save()?;
                 output.emit(
                     json!({"ok":true,"name":remove.name,"file":config.target}),
@@ -948,8 +1041,6 @@ fn reset_targets(config: &Config, selected: Option<&str>) -> Result<Vec<String>>
 fn reset_values(
     config: &mut Config,
     targets: &[String],
-    names: &[String],
-    public: &[String],
     mut input: impl FnMut(&str) -> Result<Zeroizing<Vec<u8>>>,
     mut wrap: impl FnMut(&str, &[u8]) -> Result<String>,
 ) -> Result<()> {
@@ -957,8 +1048,9 @@ fn reset_values(
     // prompt, cancellation, or conflict leaves the original file intact.
     let mut replacements = Vec::new();
     for name in targets {
+        let (names, public) = recipients(config, name)?;
         let clear = input(name)?;
-        let value = envelope::encrypt(name, &clear, public, &mut wrap)?;
+        let value = envelope::encrypt(name, &clear, &public, &mut wrap)?;
         replacements.push((
             name.clone(),
             Secret {
@@ -978,12 +1070,12 @@ fn select_identity(
     envelope: &envelope::Envelope,
     selected: Option<&str>,
 ) -> Result<String> {
-    state.keys.iter().filter(|(key, record)| record.secrets && record.mode == Mode::Prompt
+    state.keys.iter().filter(|(key, record)| record.secrets && record.pinned_policy().kind == "secure-enclave"
         && selected.is_none_or(|s| s == key.as_str() || record.alias.as_deref() == Some(s))
         && record.fingerprint.as_ref().is_some_and(|f| envelope.wrapped.contains_key(f)))
         .min_by_key(|(_, record)| record.retired)
         .map(|(name, _)| name.clone())
-        .context("no enrolled local prompt key matches this secret; check the secrets file for other recipients, or select --identity")
+        .context("no enrolled local key matches this secret; check the secrets file for other recipients, or select --identity")
 }
 
 #[cfg(test)]
@@ -1132,10 +1224,12 @@ mod recovery_tests {
         let before = std::fs::read(&project).unwrap();
         let global_before = std::fs::read(&global).unwrap();
         let selected = vec!["new".into()];
-        let recipients = vec![public(2)];
         for fail_input in [true, false] {
             let mut config = Config::load(&global, dir.path(), Some(&project), false).unwrap();
             config.put_recipient("new", &public(2)).unwrap();
+            config
+                .memberships
+                .insert("default".into(), selected.clone());
             let mut count = 0;
             let mut wraps = 0;
             let targets = active_names(&config);
@@ -1143,8 +1237,6 @@ mod recovery_tests {
                 reset_values(
                     &mut config,
                     &targets,
-                    &selected,
-                    &recipients,
                     |_| {
                         count += 1;
                         ensure!(!fail_input || count != 2, "cancelled");
@@ -1163,13 +1255,14 @@ mod recovery_tests {
         }
         let mut config = Config::load(&global, dir.path(), None, false).unwrap();
         config.put_recipient("new", &public(2)).unwrap();
+        config
+            .memberships
+            .insert("default".into(), selected.clone());
         let mut prompted = Vec::new();
         let targets = active_names(&config);
         reset_values(
             &mut config,
             &targets,
-            &selected,
-            &recipients,
             |name| {
                 prompted.push(name.to_string());
                 Ok(Zeroizing::new(name.as_bytes().to_vec()))
@@ -1189,12 +1282,13 @@ mod recovery_tests {
         let project_after = std::fs::read(&project).unwrap();
         let mut config = Config::load(&global, dir.path(), None, true).unwrap();
         config.put_recipient("new", &public(2)).unwrap();
+        config
+            .memberships
+            .insert("default".into(), selected.clone());
         let targets = active_names(&config);
         reset_values(
             &mut config,
             &targets,
-            &selected,
-            &recipients,
             |name| {
                 assert_eq!(name, "GLOBAL");
                 Ok(Zeroizing::new(b"global replacement".to_vec()))
@@ -1220,8 +1314,6 @@ mod recovery_tests {
         reset_values(
             &mut config,
             &targets,
-            &["old".into()],
-            &[public(1)],
             |name| {
                 assert_eq!(name, "FIRST");
                 Ok(Zeroizing::new(b"replacement".to_vec()))
@@ -1262,7 +1354,10 @@ mod recovery_tests {
         let mut notify = state.keys["auth"].clone();
         notify.mode = Mode::Notify;
         state.keys.insert("notification-only".into(), notify);
-        assert_eq!(enrollment_candidates(&state), vec!["auth"]);
+        assert_eq!(
+            enrollment_candidates(&state),
+            vec!["auth", "notification-only"]
+        );
         assert_eq!(
             select_identity(&state, &parsed, None).unwrap(),
             "old-generation"

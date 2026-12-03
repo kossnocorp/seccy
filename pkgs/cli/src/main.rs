@@ -83,6 +83,9 @@ enum Commands {
     /// Manage multi-recipient secrets (macOS Secure Enclave and PIV)
     #[usage(alias = "s")]
     Secrets(secret_args::SecretsArgs),
+    /// Execute a command with managed secrets (shortcut for secrets exec)
+    #[usage(alias = "x")]
+    Exec(secret_args::TopExec),
     /// Print shell setup for PATH and SSH_AUTH_SOCK
     Activate(ActivateArgs),
     /// Start a temporary Git/SSH shell with its own foreground agent
@@ -472,7 +475,13 @@ fn cli_main() {
     std::process::exit(output.exit_code());
 }
 
-fn run(app: App, output: &Output) -> Result<()> {
+fn run(mut app: App, output: &Output) -> Result<()> {
+    if let Commands::Exec(shortcut) = app.command {
+        app.command = Commands::Secrets(secret_args::SecretsArgs {
+            scope: shortcut.scope,
+            command: secret_args::SecretsCommand::Exec(shortcut.exec),
+        });
+    }
     if let Commands::Activate(args) = &app.command {
         return activate::run(args.shell_type.as_deref(), output);
     }
@@ -510,7 +519,7 @@ fn run(app: App, output: &Output) -> Result<()> {
                 })
         )
         && (std::env::var_os("SECCY_IDENTITY").is_some()
-            || args.identity.is_some()
+            || args.scope.identity.is_some()
             || Config::load(&paths.config)?.identity.is_some())
     {
         seccy_macos_ui::run_capture(cli_entry);
@@ -585,7 +594,7 @@ fn run(app: App, output: &Output) -> Result<()> {
     }
     let command = match &app.command {
         Commands::Config(_) | Commands::Providers(_) => unreachable!(),
-        Commands::Secrets(_) => unreachable!(),
+        Commands::Secrets(_) | Commands::Exec(_) => unreachable!(),
         Commands::Activate(_) => unreachable!(),
         Commands::Shell(_) => unreachable!(),
         Commands::Init(_) => unreachable!(),
@@ -641,7 +650,7 @@ fn run_platform(
     let store = platform::Store;
     match app.command {
         Commands::Config(_) | Commands::Providers(_) => unreachable!(),
-        Commands::Secrets(_) => unreachable!(),
+        Commands::Secrets(_) | Commands::Exec(_) => unreachable!(),
         Commands::Activate(_) => unreachable!(),
         Commands::Shell(_) => unreachable!(),
         Commands::Init(_) => unreachable!(),

@@ -708,7 +708,7 @@ Public encryption means encryption needs no private identity or attached token.
 
 | Kind | Status / platform | Private operations | Modes | Boundary and encryption behavior |
 | --- | --- | --- | --- | --- |
-| `secure-enclave` | Existing, macOS | P-256 SSH auth/signing; legacy decryption; managed secrets | `prompt`; `notify` for existing SSH/legacy paths only | Hardware private key. Prompt uses current-set biometric ACL; notify has no biometric ACL. Public encryption. Managed secrets require prompt. |
+| `secure-enclave` | Existing, macOS | P-256 SSH auth/signing; legacy decryption; managed secrets | `prompt`; `notify` | Hardware private key. Prompt uses a creation-time verification ACL; notify has no biometric ACL. Public encryption. Managed secrets require explicit enrollment. |
 | `tpm-fido2-hmac` | Existing, Linux compatibility | TPM P-256 SSH auth/signing and legacy decryption | `prompt` only | Hardware-generated TPM private key; FIDO-derived wrapping/authorization secrets enter the client. Public encryption. Managed `seccy s` integration is not implemented on Linux. |
 | `tpm-fido2-broker` | Planned, Linux first | TPM signing or key agreement | `prompt` only | Broker verifies fresh FIDO assertions and authorizes PolicySigned. TPM holds the private key; broker remains a trusted policy authority. Public encryption. |
 | `tpm-piv` | Planned, Linux first | TPM signing or key agreement | `prompt` only | PIV signing key authorizes operation-bound TPM PolicySigned; TPM holds the payload key. Public encryption. |
@@ -1111,8 +1111,8 @@ list prevents its use even if older state recorded enrollment. For portable plan
 kinds, explicit `use` plus a verified binding permits bootstrap without local state.
 Migration materializes provider/mode/use from actual registry state, preserving
 the explicit secrets flag.
-Do not infer enrollment from a key's name. Existing notify keys stay notify and are
-not eligible for managed secrets. Adding schema support must not create keys or
+Do not infer enrollment from a key's name. Existing notify keys stay notify and
+are not automatically enrolled for managed secrets. Adding schema support must not create keys or
 change remote registrations. Each supported combination gets a dedicated document
 under `docs/providers/<kind>.md` before release.
 

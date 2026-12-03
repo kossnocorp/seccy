@@ -17,6 +17,7 @@ use security_framework_sys::access_control::{
 use std::os::{fd::AsRawFd, unix::net::UnixStream};
 
 pub struct SecureEnclave;
+type ManagedItem<'a> = (&'a Identity, &'a str, &'a SecretInfo);
 
 const ENCRYPTION_ALGORITHM: Algorithm = Algorithm::ECIESEncryptionCofactorX963SHA256AESGCM;
 pub const MAX_SECRET_BYTES: usize = 64 * 1024;
@@ -161,67 +162,60 @@ impl SecureEnclave {
     /// Share authorization only within this explicitly named batch, never across requests.
     pub fn decrypt_secrets(
         &self,
-        items: &[(&Identity, &str, &SecretInfo)],
+        items: &[ManagedItem<'_>],
         caller: &Caller,
     ) -> Result<Vec<zeroize::Zeroizing<Vec<u8>>>> {
-        ensure!(!items.is_empty(), "empty secrets batch");
-        let mut ciphertexts = Vec::new();
-        for (identity, value, info) in items {
-            ensure!(identity.mode == Mode::Prompt, "batch requires prompt keys");
-            ensure!(
-                seccy_core::envelope::valid_name(&info.name),
-                "invalid secret name"
-            );
-            ciphertexts.push(decode_envelope(value, identity)?);
-        }
-        let details = caller.managed_secrets_description(
-            &items
-                .iter()
-                .map(|(_, _, info)| info.name.as_str())
-                .collect::<Vec<_>>(),
-            &items
-                .iter()
-                .map(|(key, _, _)| key.name.as_str())
-                .collect::<Vec<_>>(),
-        );
-        let context = authentication_context(
-            Mode::Prompt,
-            &details,
-            &items.iter().map(|(key, _, _)| *key).collect::<Vec<_>>(),
-            caller,
-            &caller.activity(
-                &items
-                    .iter()
-                    .map(|(key, _, _)| key.name.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                Operation::Secrets {
-                    names: items.iter().map(|(_, _, info)| info.name.clone()).collect(),
-                },
-            ),
-            None,
-            items.iter().map(|(_, _, info)| (*info).clone()).collect(),
-        )?;
-        let mut plaintexts = Vec::new();
-        for ((expected, _, _), ciphertext) in items.iter().zip(ciphertexts) {
-            let key =
-                lookup_with_context(&expected.storage_id, expected.mode, as_cf_context(&context))?
-                    .context("key no longer exists")?;
-            ensure!(
-                identity(&key, &expected.name, expected.mode)?.blob == expected.blob,
-                "key changed; restart agent"
-            );
-            let plaintext = zeroize::Zeroizing::new(
-                key.decrypt_data(ENCRYPTION_ALGORITHM, &ciphertext)
-                    .map_err(|e| private_operation_error(expected, "decryption", &e))?,
-            );
-            ensure!(
-                plaintext.len() <= MAX_SECRET_BYTES,
-                "decrypted secret exceeds 64 KiB"
-            );
-            plaintexts.push(plaintext);
-        }
-        Ok(plaintexts)
+        unwrap_batch(
+            items,
+            |prompts| {
+                let details = caller.managed_secrets_description(
+                    &prompts
+                        .iter()
+                        .map(|(_, _, info)| info.name.as_str())
+                        .collect::<Vec<_>>(),
+                    &prompts
+                        .iter()
+                        .map(|(key, _, _)| key.name.as_str())
+                        .collect::<Vec<_>>(),
+                );
+                authentication_context(
+                    Mode::Prompt,
+                    &details,
+                    &prompts.iter().map(|(key, _, _)| *key).collect::<Vec<_>>(),
+                    caller,
+                    &caller.activity(
+                        &prompts
+                            .iter()
+                            .map(|(key, _, _)| key.name.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                        Operation::Secrets {
+                            names: prompts
+                                .iter()
+                                .map(|(_, _, info)| info.name.clone())
+                                .collect(),
+                        },
+                    ),
+                    None,
+                    prompts.iter().map(|(_, _, info)| (*info).clone()).collect(),
+                )?
+                .context("missing prompt authorization")
+            },
+            |expected, ciphertext, context| {
+                let key = lookup_with_context(
+                    &expected.storage_id,
+                    expected.mode,
+                    as_cf_context(context),
+                )?
+                .context("key no longer exists")?;
+                ensure!(
+                    identity(&key, &expected.name, expected.mode)?.blob == expected.blob,
+                    "key changed; restart agent"
+                );
+                key.decrypt_data(ENCRYPTION_ALGORITHM, ciphertext)
+                    .map_err(|e| private_operation_error(expected, "decryption", &e))
+            },
+        )
     }
 
     /// Name is display context only; managed envelopes authenticate it separately.
@@ -258,9 +252,12 @@ impl SecureEnclave {
             None,
             info.into_iter().cloned().collect(),
         )?;
-        let key =
-            lookup_with_context(&expected.storage_id, expected.mode, as_cf_context(&context))?
-                .context("key no longer exists")?;
+        let key = lookup_with_context(
+            &expected.storage_id,
+            expected.mode,
+            as_cf_context(context.as_ref()),
+        )?
+        .context("key no longer exists")?;
         ensure!(
             identity(&key, &expected.name, expected.mode)?.blob == expected.blob,
             "key changed; restart agent"
@@ -274,7 +271,7 @@ impl SecureEnclave {
             plaintext.len() <= MAX_SECRET_BYTES,
             "decrypted secret exceeds 64 KiB"
         );
-        if expected.mode == Mode::Notify {
+        if expected.mode == Mode::Notify && info.is_none() {
             let notification = activity.notification();
             notify(&notification.title, &notification.body)?;
             tracing::info!(event = "notification_submitted");
@@ -282,6 +279,72 @@ impl SecureEnclave {
         tracing::info!(event = "secret_decrypted", key = %expected.name);
         Ok(plaintext)
     }
+}
+
+fn unwrap_batch<T>(
+    items: &[ManagedItem<'_>],
+    authorize: impl FnOnce(&[ManagedItem<'_>]) -> Result<T>,
+    mut unwrap: impl FnMut(&Identity, &[u8], Option<&T>) -> Result<Vec<u8>>,
+) -> Result<Vec<zeroize::Zeroizing<Vec<u8>>>> {
+    ensure!(!items.is_empty(), "empty secrets batch");
+    let ciphertexts = items
+        .iter()
+        .map(|(identity, value, info)| {
+            ensure!(
+                seccy_core::envelope::valid_name(&info.name),
+                "invalid secret name"
+            );
+            decode_envelope(value, identity)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let prompts: Vec<_> = items
+        .iter()
+        .copied()
+        .filter(|(key, _, _)| key.mode == Mode::Prompt)
+        .collect();
+    let context = (!prompts.is_empty())
+        .then(|| authorize(&prompts))
+        .transpose()?;
+    let mut results = vec![zeroize::Zeroizing::new(Vec::new()); items.len()];
+    // The native prompt can occur during unwrap itself. Finish prompt operations
+    // before using any notify key, even if a notify item came first on the wire.
+    for (mode, auth) in [(Mode::Prompt, context.as_ref()), (Mode::Notify, None)] {
+        for (i, &(key, _, _)) in items
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| item.0.mode == mode)
+        {
+            let value = zeroize::Zeroizing::new(unwrap(key, &ciphertexts[i], auth)?);
+            ensure!(
+                value.len() <= MAX_SECRET_BYTES,
+                "decrypted secret exceeds 64 KiB"
+            );
+            results[i] = value;
+        }
+    }
+    Ok(results)
+}
+
+/// Managed success is reported after the caller authenticates the entire payload,
+/// not merely after Secure Enclave unwraps a file key.
+pub fn notify_managed<'a>(
+    caller: &Caller,
+    items: impl IntoIterator<Item = (&'a Identity, &'a str)>,
+) -> Result<()> {
+    let (keys, names): (Vec<_>, Vec<_>) = items
+        .into_iter()
+        .filter(|(key, _)| key.mode == Mode::Notify)
+        .map(|(key, name)| (key.name.as_str(), name.to_owned()))
+        .unzip();
+    let operation = match names.as_slice() {
+        [] => return Ok(()),
+        [name] => Operation::Secret {
+            name: Some(name.clone()),
+        },
+        _ => Operation::Secrets { names },
+    };
+    let notice = caller.activity(&keys.join(", "), operation).notification();
+    notify(&notice.title, &notice.body)
 }
 
 fn encrypt_envelope(public: &SecKey, expected: &Identity, plaintext: &[u8]) -> Result<String> {
@@ -356,7 +419,7 @@ fn exec_target(args: &[String]) -> Option<(&[String], &[String])> {
     while let Some(word) = words.next() {
         match word.as_str() {
             "s" | "secrets" if !secrets => secrets = true,
-            "x" | "exec" if secrets => {
+            "x" | "exec" => {
                 let tail = &args[boundary + 1..];
                 return tail
                     .first()
@@ -365,7 +428,7 @@ fn exec_target(args: &[String]) -> Option<(&[String], &[String])> {
             }
             "-g" | "--global" if secrets => {}
             "-c" | "--c" | "--config" | "--global-secrets" | "--gs" | "-s" | "--secrets"
-            | "--file" | "-i" | "--identity" => {
+            | "--file" | "-i" | "--identity" | "-p" | "--profile" => {
                 words.next()?;
             }
             s if s.starts_with('-') && s.contains('=') => {}
@@ -526,6 +589,11 @@ pub(crate) fn make_request(
                     | "--file"
                     | "-i"
                     | "--identity"
+                    | "-p"
+                    | "--profile"
+                    | "-b"
+                    | "--bundle"
+                    | "--bundles"
             ) {
                 words.next();
                 continue;
@@ -625,8 +693,8 @@ pub(crate) fn make_request(
     Ok(request)
 }
 
-fn as_cf_context(context: &Option<Authorization>) -> Option<CFType> {
-    context.as_ref().map(|authorization| {
+fn as_cf_context(context: Option<&Authorization>) -> Option<CFType> {
+    context.map(|authorization| {
         // SAFETY: Security.framework accepts this retained LAContext. It is used
         // only for this operation/batch and invalidated by Authorization::drop.
         unsafe {
@@ -719,7 +787,7 @@ impl KeyStore for SecureEnclave {
             Some((message, payload)),
             vec![],
         )?;
-        let cf_context = as_cf_context(&context);
+        let cf_context = as_cf_context(context.as_ref());
         let key = lookup_with_context(&expected.storage_id, expected.mode, cf_context)?
             .context("key no longer exists")?;
         ensure!(
@@ -1043,6 +1111,56 @@ mod tests {
         let key = SecKey::new(&options).unwrap();
         let identity = identity(&key, "test", Mode::Prompt).unwrap();
         (key, identity)
+    }
+
+    #[test]
+    fn notify_and_mixed_batches_preserve_authorization_and_result_order() {
+        let (k1, mut low) = test_key();
+        low.mode = Mode::Notify;
+        let (k2, high) = test_key();
+        let v1 = encrypt_envelope(&k1.public_key().unwrap(), &low, b"low").unwrap();
+        let v2 = encrypt_envelope(&k2.public_key().unwrap(), &high, b"high").unwrap();
+        let info = |name: &str| SecretInfo {
+            name: name.into(),
+            source: None,
+            fingerprint: String::new(),
+            recipients: Default::default(),
+        };
+        let (gh, db) = (info("GH_TOKEN"), info("DATABASE_URL"));
+        let items: [ManagedItem; 2] = [(&low, &v1, &gh), (&high, &v2, &db)];
+        let unwrap = |id: &Identity, ciphertext: &[u8], auth: Option<&()>| {
+            assert_eq!(auth.is_some(), id.mode == Mode::Prompt);
+            let key = if auth.is_some() { &k2 } else { &k1 };
+            Ok(key.decrypt_data(ENCRYPTION_ALGORITHM, ciphertext).unwrap())
+        };
+        let values = unwrap_batch(
+            &items[..1],
+            |_| panic!("notify-only batch must not prompt"),
+            unwrap,
+        )
+        .unwrap();
+        assert_eq!(values[0].as_slice(), b"low");
+        let values = unwrap_batch(
+            &items,
+            |prompts| {
+                assert_eq!(prompts.len(), 1);
+                assert_eq!(prompts[0].2.name, "DATABASE_URL");
+                Ok(())
+            },
+            unwrap,
+        )
+        .unwrap();
+        assert_eq!(values[0].as_slice(), b"low");
+        assert_eq!(values[1].as_slice(), b"high");
+        let cancelled = unwrap_batch(
+            &items,
+            |_| Ok(()),
+            |id, _, _| {
+                assert_eq!(id.mode, Mode::Prompt, "notify key used before approval");
+                bail!("cancelled")
+            },
+        );
+        assert_eq!(cancelled.unwrap_err().to_string(), "cancelled");
     }
 
     #[test]

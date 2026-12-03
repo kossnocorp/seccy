@@ -34,7 +34,8 @@ For a machine key it marks
 the selected key `secrets = true` in Seccy's internal registry and adds its public
 recipient to the active secrets file. `seccy list --json` and `get --json` expose
 that marker. It does not create a private key, change its hardware ACL, or remove
-its existing SSH functionality. Notify keys cannot be enrolled for this workflow.
+its existing SSH functionality. Secure Enclave keys can use `prompt` (default)
+or `notify`; the built-in `touchid` identity always requires biometric approval.
 Enrollment is idempotent; if writing the secrets file fails after the registry
 update, rerun it. Do not edit the registry manually.
 
@@ -71,14 +72,17 @@ relying on a descendant file to supply them.
 macbook = "seccy-se1:<base64-uncompressed-P256-public-point>"
 backup_mac = "seccy-se1:<another-public-point>"
 
+[profiles.default]
+recipients = ["macbook", "backup_mac"]
+
 [secrets]
 DATABASE_URL = { value = "seccy:secrets:v1:<ciphertext>" }
 ```
 
 The recipient names are project labels. For example, `seccy s enroll yk-nfc-cf
---name kossnocorp` records the public key under `kossnocorp`. Rename just that
-label to change how it's displayed: the ciphertext and the local key handle
-remain unchanged. Old per-secret `recipients` lists aren't used to select keys.
+--name kossnocorp` records the public key under `kossnocorp`. When renaming
+a label, update references in profile and secret recipient lists too. Renaming
+does not change the ciphertext or the local key handle.
 
 The placeholders above are illustrative, not valid recipients. Get an actual
 recipient from `enroll` or `recipients list`. A fingerprint alone cannot encrypt:
@@ -110,6 +114,8 @@ secret are copied into that file, keeping it portable.
 - Without either flag, read commands (`list`, `get`, `exec`, `recipients list`)
   always merge the full hierarchy and never ask which file to read.
 - `list --json` reports the active file and the source of each effective secret.
+  `recipients` describes the existing ciphertext; `write_recipients` shows who
+  will receive the next write.
 - `reencrypt` changes only secrets defined in the active file, not inherited ones.
 - `remove NAME` removes only an active-file definition; an inherited value may
   become visible again.
@@ -129,8 +135,77 @@ place to avoid races; their presence does not mean a writer holds a lock.
 Detected external edits abort a write. Symlinks and foreign-owned or
 group/world-writable destination files are not replaced. Configuration files
 are trusted inputs: review project secrets files before executing commands with
-secrets. This format has only `[recipients]` and `[secrets]`; provisioning keys
-still belongs in the global `config.toml`.
+secrets. Provisioning keys belongs in the global `config.toml`.
+
+## Profiles and bundles
+
+`-p NAME` / `--profile NAME` selects a namespace in the secrets file. Root
+`[secrets]` and `[bundles]` belong to the built-in `default` profile. Named
+profiles never fall back to secrets or bundles in `default`. `-s PATH` and
+`-g` / `--global` still select files; all profiles in one file share its writer lock.
+
+For example, to run Worktrunk with a read-only GitHub token, configure a
+dedicated key in **key config** (`config.toml`):
+
+```toml
+[keys.secrets-low-risk]
+kind = "secure-enclave"
+use = "secrets"
+mode = "notify"
+```
+
+```sh
+seccy provision secrets-low-risk
+seccy s enroll -g -p read-only secrets-low-risk
+seccy s set -g -p read-only GH_TOKEN   # enter the token, without echo
+```
+
+Enrollment registers the public alias under `[recipients]` and appends it once
+to the selected profile. It neither enrolls that key in other profiles nor
+rewrites existing ciphertext. A global secrets file can then look like this:
+
+```toml
+[recipients]
+teammate-1 = "seccy-se1:..."
+teammate-2 = "seccy-se1:..."
+secrets-low-risk = "seccy-se1:..."
+
+[profiles.default]
+recipients = ["teammate-1", "teammate-2"]
+
+[secrets.VERY_SECRET]
+recipients = ["teammate-2"] # replaces the profile list for this secret
+value = "..."
+
+[profiles.read-only]
+recipients = ["secrets-low-risk"]
+
+[profiles.read-only.secrets.GH_TOKEN]
+value = "..."
+
+[profiles.read-only.bundles.gh]
+secrets = ["GH_TOKEN"]
+```
+
+```sh
+seccy x -g -p read-only -b gh -- wt list
+```
+
+GitHub controls what the token can read. On an unlocked Mac, a caller with
+access to the agent can decrypt a notify-key secret without interactive approval.
+The notification reports successful decryption; it doesn't restrict use to `wt`.
+
+Bundles select environment bindings within one profile. For example:
+
+```toml
+[bundles.cf]
+secrets = ["CF_TOKEN:CLOUDFLARE_API_TOKEN", "CF_ID:CLOUDFLARE_ACCOUNT_ID"]
+```
+
+`seccy exec -b cf -- wrangler whoami` exports the two destination names.
+`-b cf,deploy` and `-b cf -b deploy` are equivalent (`--bundle` and `--bundles`
+also work). Bundles and positional bindings can be combined. Identical bindings
+are deduplicated; conflicting sources for the same destination are rejected.
 
 ## Sharing, rotation and recovery
 
@@ -142,8 +217,12 @@ seccy s enroll backup --name backup_mac
 seccy s reencrypt
 ```
 
-`set`, `reencrypt`, and `reset` always encrypt to **all effective recipients**.
-Enroll recipients first; `--recipient` overrides are not accepted. Every recipient can
+`set`, `reencrypt`, and `reset` use the secret's explicit `recipients` list
+when present, otherwise the selected profile's list. An empty secret-level
+override is an error. With layered files, a closer profile recipient list
+replaces the inherited list. Files without profiles retain their legacy
+default membership; existing per-secret lists become overrides for future
+writes. Reads always use the actual ciphertext recipients. Every recipient can
 independently decrypt; this is not threshold encryption. The limit is 32 distinct
 public keys. Two aliases for the same public key cannot both be selected.
 
@@ -157,7 +236,8 @@ seccy s recipients remove macbook
 ```
 
 Removing a referenced recipient re-encrypts affected active-file secrets for
-all remaining recipients before a single atomic save. Removing the last
+their remaining recipients in the selected profile before a single atomic save.
+The shared public binding is retained in multi-profile files. Removing the last
 recipient of a secret is rejected. To manage an ancestor/user file explicitly,
 use `--secrets`/`--global`. Removing a recipient cannot revoke old ciphertext copies:
 rotate the underlying credential if its previous recipient was compromised.
@@ -174,7 +254,7 @@ identity = ["yubikey1", "yubikey2", "touchid"] # or a single key name
 For each secret, the first addressed and available default wins. A missing
 token may be skipped before prompting; cancellation, ambiguous bindings,
 policy errors or failed authorization never switch keys. With no defaults,
-decryption automatically selects a registered, explicitly enrolled prompt key
+decryption automatically selects a registered, explicitly enrolled key
 whose fingerprint occurs in the envelope. If several match, selection is
 lexicographic by local key name; use `-i KEY` / `--identity KEY` to choose another. Cancellation
 or failure does not silently try other identities or weaker policies.
@@ -187,9 +267,8 @@ An empty environment value is an error. Portable PIV keys need no local registry
 
 The authorization prompt says `Decrypt secret SECRET_VAR?` and identifies the key
 and requesting process chain. It never displays the secret value. Signing and SSH
-authentication retain their own operation-specific prompts. Legacy decryption in
-notify mode uses the notification title `seccy: secret decrypted` and completed-action
-wording; managed secrets still require prompt authorization.
+authentication retain their own operation-specific prompts. Notify keys report
+decryption after the agent authenticates the managed payload.
 
 ```sh
 seccy s get SECRET_VAR -i auth2
@@ -214,10 +293,11 @@ seccy s exec -- command
 uses `value_base64`, matching legacy `decrypt`; listing/mutation output never
 includes plaintext. `--jq`, `--jq-raw` and `--jq-exit-status` work as usual.
 
-`exec` (alias `x`) decrypts the selected secrets, or all effective secrets if no names are
-provided, and adds them to the child's inherited environment. On macOS, one
-batch request uses a single Touch ID authorization context with the selected
-secret names in the prompt. The context is invalidated after the batch; a later
+`seccy exec`, `seccy x`, and `seccy s exec` decrypt the selected bindings, or
+all secrets **in the selected profile** if neither names nor bundles are given,
+and add them to the child's inherited environment. A Secure Enclave batch
+shares one authorization context for the prompt keys only; notify keys produce
+one notification after successful batch decryption. The context is invalidated after the batch; a later
 decryption requires fresh authorization. Restart the agent after upgrading to
 use the batch protocol. Batches must fit the agent's 256 KiB request/response
 frame limit. It starts no child
@@ -270,7 +350,7 @@ serialization. Recipient metadata must match the configured recipient list.
 Tampering, changing the secret name, or removing a recipient stanza fails
 validation/authentication. File keys are never reused across secrets or rewrites.
 
-The agent verifies the local socket peer, registry enrollment and prompt mode,
+The agent verifies the local socket peer, registry enrollment and permitted key use,
 asks Secure Enclave to unwrap the file key, verifies the payload authentication,
 and returns plaintext. Each request creates a fresh authentication context; the
 prompt includes the requested secret name and caller information. The displayed
@@ -290,8 +370,8 @@ atomic writes and mock-agent routing. They do **not** establish physical Secure
 Enclave/Touch ID behavior. Before release, verify the signed app on hardware:
 enroll two prompt keys, encrypt without an agent, restart the new agent, decrypt
 with each key, cancel a prompt, and confirm re-encryption leaves the file intact
-on cancellation. Test malformed requests and verify notify/unenrolled keys are
-rejected without private operations.
+on cancellation. Test malformed requests, verify unenrolled keys are rejected,
+and verify notify-only and mixed prompt/notify batches on a signed build.
 
 ## Touch ID changes and recovery
 
@@ -390,7 +470,7 @@ error, and an empty value is preserved. `--from-env` requires a secret name.
 Confirmation is still required unless `--yes` is supplied. `SECCY_IDENTITY`
 selects decryption identities and does not select reset's encryption recipients.
 
-`reset` uses all enrolled recipients, confirms replacement, and prompts without
+`reset` uses each secret's effective recipient policy, confirms replacement, and prompts without
 echo for each selected secret. Pass a secret name to replace only that definition;
 omit it to replace every secret in the active file. It does not need the old private key or
 running agent. All prompts and encryptions must succeed before a single atomic

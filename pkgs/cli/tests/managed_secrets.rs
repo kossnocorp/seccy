@@ -250,6 +250,13 @@ fn mock_agent(
     dir: &Path,
     responses: Vec<Result<Vec<u8>, &'static str>>,
 ) -> std::thread::JoinHandle<Vec<Value>> {
+    mock_agent_mode(dir, responses, Mode::Prompt)
+}
+fn mock_agent_mode(
+    dir: &Path,
+    responses: Vec<Result<Vec<u8>, &'static str>>,
+    mode: Mode,
+) -> std::thread::JoinHandle<Vec<Value>> {
     let paths = seccy_core::storage::Paths::resolve(Some(dir), |name| match name {
         "XDG_CONFIG_HOME" => Some(dir.join("config")),
         "XDG_STATE_HOME" => Some(dir.join("state")),
@@ -274,7 +281,7 @@ fn mock_agent(
                 retired: false,
                 alias: None,
                 secrets: true,
-                mode: Mode::Prompt,
+                mode,
                 github: None,
                 config: paths.config.clone(),
                 email: None,
@@ -544,6 +551,239 @@ fn exec_fingerprint(dir: &Path, name: &str) -> String {
 }
 
 #[test]
+fn profile_membership_migrates_without_rewrapping_and_secret_overrides_win() {
+    use p256::elliptic_curve::sec1::ToEncodedPoint;
+    let tmp = tempfile::tempdir_in("/tmp").unwrap();
+    let dir = tmp.path();
+    let path = dir.join("seccy.toml");
+    let primary = envelope::from_identity(&identity()).unwrap();
+    let low = envelope::recipient(
+        p256::SecretKey::from_slice(&[2; 32])
+            .unwrap()
+            .public_key()
+            .to_encoded_point(false)
+            .as_bytes(),
+    )
+    .unwrap();
+    let old = envelope::encrypt("PINNED", b"old", std::slice::from_ref(&primary), |_, _| {
+        Ok("old-wrap".into())
+    })
+    .unwrap();
+    fs::write(&path,format!("[recipients]\nprimary={primary:?}\n[secrets.PINNED]\nrecipients=['primary']\nvalue={old:?}\n")).unwrap();
+    let read = || toml::from_str::<toml::Value>(&fs::read_to_string(&path).unwrap()).unwrap();
+    let add = |profile, alias, public: &str| {
+        ok(cmd(dir)
+            .args([
+                "s",
+                "recipients",
+                "add",
+                alias,
+                public,
+                "-p",
+                profile,
+                "--json",
+            ])
+            .output()
+            .unwrap());
+    };
+    add("read-only", "low", &low);
+    add("read-only", "low", &low);
+    let d = read();
+    assert_eq!(d["secrets"]["PINNED"]["value"].as_str(), Some(old.as_str()));
+    assert_eq!(
+        d["profiles"]["default"]["recipients"].as_array().unwrap(),
+        &[toml::Value::from("primary")]
+    );
+    assert_eq!(
+        d["profiles"]["read-only"]["recipients"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    fs::write(dir.join("input"), "replacement").unwrap();
+    let write = |profile, name| {
+        ok(cmd(dir)
+            .args([
+                "s",
+                "set",
+                name,
+                "-p",
+                profile,
+                "--from-file",
+                "input",
+                "--json",
+            ])
+            .output()
+            .unwrap())
+    };
+    write("default", "SHARED");
+    write("read-only", "SHARED");
+    let d = read();
+    let addressed = |entry: &toml::Value, name, public: &str| {
+        envelope::Envelope::parse(entry["value"].as_str().unwrap(), name)
+            .unwrap()
+            .matches(&[public.to_owned()])
+            .unwrap();
+    };
+    addressed(&d["secrets"]["SHARED"], "SHARED", &primary);
+    addressed(
+        &d["profiles"]["read-only"]["secrets"]["SHARED"],
+        "SHARED",
+        &low,
+    );
+    assert!(
+        d["profiles"]["read-only"]["secrets"]["SHARED"]
+            .get("recipients")
+            .is_none()
+    );
+    add("default", "low", &low);
+    write("default", "PINNED");
+    ok(cmd(dir)
+        .env("NEW", "reset")
+        .args([
+            "s",
+            "reset",
+            "PINNED",
+            "--from-env",
+            "NEW",
+            "--yes",
+            "--json",
+        ])
+        .output()
+        .unwrap());
+    addressed(&read()["secrets"]["PINNED"], "PINNED", &primary);
+    let out = cmd(dir)
+        .args(["s", "remove", "SHARED", "-p", "read-only"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(read()["secrets"].get("SHARED").is_some());
+    // An inline named profile has a different write policy but can explicitly
+    // pin one of its secrets to primary, including through re-encryption.
+    let mut doc = fs::read_to_string(&path)
+        .unwrap()
+        .parse::<toml_edit::DocumentMut>()
+        .unwrap();
+    doc["profiles"]["inline"] = toml_edit::value(toml_edit::InlineTable::new());
+    doc["profiles"]["inline"]["recipients"] =
+        toml_edit::value(["low"].into_iter().collect::<toml_edit::Array>());
+    fs::write(&path, doc.to_string()).unwrap();
+    write("inline", "PINNED");
+    let mut doc = fs::read_to_string(&path)
+        .unwrap()
+        .parse::<toml_edit::DocumentMut>()
+        .unwrap();
+    doc["profiles"]["inline"]["secrets"]["PINNED"]["recipients"] =
+        toml_edit::value(["primary"].into_iter().collect::<toml_edit::Array>());
+    fs::write(&path, doc.to_string()).unwrap();
+    write("inline", "PINNED");
+    let root = read()["secrets"].clone();
+    let server = mock_agent(dir, vec![Ok(b"replacement".to_vec())]);
+    ok(cmd(dir)
+        .args(["s", "reencrypt", "-p", "inline", "--json"])
+        .output()
+        .unwrap());
+    server.join().unwrap();
+    let after = read();
+    assert_eq!(after["secrets"], root);
+    addressed(
+        &after["profiles"]["inline"]["secrets"]["PINNED"],
+        "PINNED",
+        &primary,
+    );
+}
+
+#[test]
+fn bundles_compose_with_profiles_global_scope_and_exec_shortcuts() {
+    let tmp = tempfile::tempdir_in("/tmp").unwrap();
+    let dir = tmp.path();
+    let public = envelope::from_identity(&identity()).unwrap();
+    initialize(dir);
+    set(dir, "PROJECT_ONLY", b"project");
+    let global = dir.join("config/seccy/secrets.toml");
+    ok(cmd(dir)
+        .args([
+            "s",
+            "recipients",
+            "add",
+            "mac",
+            &public,
+            "-g",
+            "-p",
+            "read-only",
+            "--json",
+        ])
+        .output()
+        .unwrap());
+    fs::write(dir.join("input"), "test").unwrap();
+    for name in ["TOKEN", "ID"] {
+        ok(cmd(dir)
+            .args([
+                "s",
+                "set",
+                "-g",
+                "-p",
+                "read-only",
+                name,
+                "--from-file",
+                "input",
+                "--json",
+            ])
+            .output()
+            .unwrap());
+    }
+    fs::OpenOptions::new().append(true).open(&global).unwrap().write_all(b"\n[profiles.read-only.bundles.gh]\nsecrets=['TOKEN:GH_TOKEN']\n[profiles.read-only.bundles.more]\nsecrets=['ID', 'TOKEN:GH_TOKEN']\n[bundles.root]\nsecrets=['PROJECT_ONLY']\n").unwrap();
+    for args in [
+        vec!["exec", "--bundles", "gh,more"],
+        vec!["x", "-b", "gh", "--bundle", "more"],
+        vec!["s", "exec", "-b", "gh,more"],
+    ] {
+        let server = mock_agent_mode(
+            dir,
+            vec![Ok(b"token".to_vec()), Ok(b"id".to_vec())],
+            Mode::Notify,
+        );
+        let out = cmd(dir)
+            .args(args)
+            .args([
+                "-g",
+                "-p",
+                "read-only",
+                "TOKEN:GH_TOKEN",
+                "--",
+                "/bin/sh",
+                "-ec",
+                "test \"$GH_TOKEN:$ID\" = 'token:id' && test -z \"${PROJECT_ONLY+x}${TOKEN+x}\"",
+            ])
+            .env_remove("TOKEN")
+            .env_remove("PROJECT_ONLY")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(server.join().unwrap().len(), 1);
+    }
+    for (profile, bundle) in [("default", "gh"), ("read-only", "root"), ("typo", "gh")] {
+        let out = cmd(dir)
+            .args([
+                "x",
+                "-g",
+                "-p",
+                profile,
+                "-b",
+                bundle,
+                "--",
+                "/usr/bin/touch",
+                "started",
+            ])
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        assert!(!dir.join("started").exists());
+    }
+}
+
+#[test]
 fn nested_aliases_follow_the_source_and_detect_slot_changes() {
     let tmp = tempfile::tempdir_in("/tmp").unwrap();
     let dir = tmp.path();
@@ -756,7 +996,7 @@ fn reencrypt_failure_is_atomic_and_success_updates_recipients() {
         .output()
         .unwrap();
     assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stdout).contains("no enrolled local prompt key"));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("no enrolled local key"));
 }
 #[test]
 fn global_writes_allow_readable_config_directories_but_reject_unsafe_ones() {

@@ -84,7 +84,7 @@ fn machine(
         .with_context(|| format!("key {name} is not provisioned; run seccy provision {name}"))?;
     ensure!(
         !record.retired
-            && record.mode == Mode::Prompt
+            && record.pinned_policy().kind == "secure-enclave"
             && (handle != "touchid" || biometric(record)),
         "ineligible machine key {name}"
     );
@@ -222,7 +222,7 @@ pub(super) fn run(
                 .any(|(n, b)| n != &alias && b == &public),
             "credential already enrolled under a different name"
         );
-        config.put_recipient(&alias, &public)?;
+        config.enroll_recipient(&alias, &public)?;
         rows.push(json!({"name":alias,"key":handle,"recipient":public,"fingerprint":envelope::fingerprint(&public)?}));
     }
     if !local.is_empty() {
@@ -239,6 +239,7 @@ pub(super) fn run(
     };
     result["ok"] = true.into();
     result["file"] = json!(config.target);
+    result["profile"] = json!(config.profile);
     let text = rows
         .iter()
         .map(|r| {

@@ -171,8 +171,15 @@ fn rejects_ambiguous_unsafe_or_unknown_settings() {
     ] {
         assert!(Config::parse(text).is_err(), "{text}");
     }
+    assert_eq!(
+        Config::parse("[keys.a]\nmode='notify'\nuse='secrets'")
+            .unwrap()
+            .resolve_for("a", "macos", "x")
+            .unwrap()
+            .mode,
+        Mode::Notify
+    );
     for text in [
-        "[keys.a]\nmode='notify'\nuse='secrets'",
         "[keys.a]\nkind='fido2-ssh'\nuse='secrets'",
         "[keys.a]\nkind='fido2-preview-sign'\nuse='ssh-sign'",
         "[keys.a]\nkind='tpm-fido2-broker'\nuse='ssh-auth'",

@@ -1,7 +1,7 @@
 //! Secrets discovery and transactional, comment-preserving persistence. No plaintext here.
 use anyhow::{Context, Result, ensure};
 use seccy_core::envelope;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::{
     collections::BTreeMap,
     fs,
@@ -35,13 +35,29 @@ pub fn config_dir(path: &Path) -> Result<()> {
     );
     Ok(())
 }
-#[derive(Clone, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone)]
 pub struct Secret {
-    // Derived on load. Older files also stored this display list.
-    #[serde(default)]
+    // Actual envelope recipients, independent of the desired policy for the next write.
     pub recipients: Vec<String>,
     pub value: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredSecret {
+    recipients: Option<Vec<String>>,
+    value: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Bundle {
+    pub secrets: Vec<String>,
+}
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Profile {
+    recipients: Option<Vec<String>>,
+    secrets: BTreeMap<String, StoredSecret>,
+    bundles: BTreeMap<String, Bundle>,
 }
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -49,7 +65,11 @@ struct Data {
     #[serde(default)]
     recipients: BTreeMap<String, String>,
     #[serde(default)]
-    secrets: BTreeMap<String, Secret>,
+    secrets: BTreeMap<String, StoredSecret>,
+    #[serde(default)]
+    profiles: BTreeMap<String, Profile>,
+    #[serde(default)]
+    bundles: BTreeMap<String, Bundle>,
 }
 pub struct Source {
     pub path: PathBuf,
@@ -57,6 +77,10 @@ pub struct Source {
     pub doc: DocumentMut,
 }
 pub struct Config {
+    pub profile: String,
+    pub memberships: BTreeMap<String, Vec<String>>,
+    pub overrides: BTreeMap<String, Vec<String>>,
+    pub bundles: BTreeMap<String, Bundle>,
     pub recipients: BTreeMap<String, String>,
     pub secrets: BTreeMap<String, Secret>,
     pub origins: BTreeMap<String, PathBuf>,
@@ -175,14 +199,32 @@ pub fn file_label(path: &Path) -> String {
                 .cloned()
                 .collect::<Vec<_>>()
                 .join(", "),
-            data.secrets.keys().cloned().collect::<Vec<_>>().join(", ")
+            data.secrets
+                .keys()
+                .cloned()
+                .chain(data.profiles.iter().flat_map(|(profile, p)| {
+                    p.secrets.keys().map(move |s| format!("{profile}/{s}"))
+                }))
+                .collect::<Vec<_>>()
+                .join(", ")
         ),
         None => path,
     }
 }
 
 impl Config {
+    #[cfg(test)]
     pub fn load(global: &Path, cwd: &Path, file: Option<&Path>, global_only: bool) -> Result<Self> {
+        Self::load_profile(global, cwd, file, global_only, "default")
+    }
+    pub fn load_profile(
+        global: &Path,
+        cwd: &Path,
+        file: Option<&Path>,
+        global_only: bool,
+        profile: &str,
+    ) -> Result<Self> {
+        ensure!(valid_id(profile), "invalid profile name");
         ensure!(
             !(file.is_some() && global_only),
             "--secrets and --global are mutually exclusive"
@@ -220,6 +262,10 @@ impl Config {
             }
         }
         let mut result = Self {
+            profile: profile.into(),
+            memberships: BTreeMap::from([("default".into(), Vec::new())]),
+            overrides: BTreeMap::new(),
+            bundles: BTreeMap::new(),
             recipients: BTreeMap::new(),
             secrets: BTreeMap::new(),
             origins: BTreeMap::new(),
@@ -227,16 +273,28 @@ impl Config {
             target,
         };
         let mut by_fp = BTreeMap::new();
+        let mut profiled = false;
         for path in paths {
             let original = read(&path)?;
             let text = original.as_deref().unwrap_or("");
             // Never include parser diagnostics: they may echo accidentally pasted plaintext.
-            let data: Data = toml::from_str(text).map_err(|_| {
+            let mut data: Data = toml::from_str(text).map_err(|_| {
                 anyhow::anyhow!("invalid secrets configuration: {}", path.display())
             })?;
             let doc = text
                 .parse::<DocumentMut>()
                 .map_err(|_| anyhow::anyhow!("invalid secrets TOML"))?;
+            // Legacy files used their public directory as implicit membership.
+            // In a profiled file the directory alone never grants access.
+            profiled |= !data.profiles.is_empty();
+            if !profiled {
+                let default = result.memberships.get_mut("default").unwrap();
+                for alias in data.recipients.keys() {
+                    if !default.contains(alias) {
+                        default.push(alias.clone());
+                    }
+                }
+            }
             for (name, recipient) in data.recipients {
                 ensure!(valid_id(&name), "invalid recipient alias");
                 envelope::point(&recipient)?;
@@ -250,28 +308,67 @@ impl Config {
                 }
                 result.recipients.insert(name, recipient);
             }
+            let default = data.profiles.entry("default".into()).or_default();
             ensure!(
-                result.recipients.len() <= envelope::MAX_RECIPIENTS,
-                "at most 32 recipients are supported"
+                default.secrets.is_empty() && default.bundles.is_empty(),
+                "define default secrets and bundles at the root"
             );
-            for (name, mut secret) in data.secrets {
-                ensure!(envelope::valid_name(&name), "invalid secret name");
-                // Match the actual wrappers, not every enrolled recipient: a newly
-                // enrolled key cannot read older ciphertext until re-encryption.
-                let env = envelope::Envelope::parse(&secret.value, &name)?;
-                secret.recipients.clear();
-                let mut public = Vec::new();
-                for fp in env.wrapped.keys() {
-                    let alias = by_fp
-                        .get(fp)
-                        .with_context(|| format!("missing public recipient {fp} for {name}"))?;
-                    secret.recipients.push(alias.clone());
-                    public.push(result.recipients[alias].clone());
+            default.secrets = data.secrets;
+            default.bundles = data.bundles;
+            for (id, scope) in data.profiles {
+                ensure!(valid_id(&id), "invalid profile name");
+                let members = result.memberships.entry(id.clone()).or_default();
+                if let Some(names) = scope.recipients {
+                    ensure!(
+                        names.len() <= envelope::MAX_RECIPIENTS
+                            && names.iter().all(|n| valid_id(n))
+                            && names
+                                .iter()
+                                .collect::<std::collections::BTreeSet<_>>()
+                                .len()
+                                == names.len(),
+                        "invalid or duplicate recipient in profile {id}"
+                    );
+                    *members = names;
                 }
-                env.matches(&public)?;
-                secret.recipients.sort();
-                result.origins.insert(name.clone(), path.clone());
-                result.secrets.insert(name, secret);
+                if id != profile {
+                    continue;
+                }
+                for (bundle, spec) in scope.bundles {
+                    ensure!(
+                        valid_id(&bundle) && !spec.secrets.is_empty(),
+                        "invalid or empty bundle {bundle}"
+                    );
+                    result.bundles.insert(bundle, spec);
+                }
+                for (name, stored) in scope.secrets {
+                    ensure!(envelope::valid_name(&name), "invalid secret name");
+                    if let Some(policy) = stored.recipients {
+                        ensure!(!policy.is_empty(), "empty recipients override for {name}");
+                        result.overrides.insert(name.clone(), policy);
+                    } else {
+                        result.overrides.remove(&name);
+                    }
+                    let mut secret = Secret {
+                        recipients: Vec::new(),
+                        value: stored.value,
+                    };
+                    // Match the actual wrappers, not every enrolled recipient: a newly
+                    // enrolled key cannot read older ciphertext until re-encryption.
+                    let env = envelope::Envelope::parse(&secret.value, &name)?;
+                    let mut public = Vec::new();
+                    for fp in env.wrapped.keys() {
+                        let alias = by_fp
+                            .get(fp)
+                            .with_context(|| format!("missing public recipient {fp} for {name}"))?;
+                        secret.recipients.push(alias.clone());
+                        public.push(result.recipients[alias].clone());
+                    }
+                    env.matches(&public)?;
+                    secret.recipients.sort();
+                    result.origins.insert(name.clone(), path.clone());
+                    result.secrets.insert(name, secret);
+                }
             }
             result.sources.push(Source {
                 path,
@@ -279,10 +376,7 @@ impl Config {
                 doc,
             });
         }
-        ensure!(
-            result.secrets.len() <= 1024 && result.recipients.len() <= envelope::MAX_RECIPIENTS,
-            "too many secrets or recipients"
-        );
+        ensure!(result.secrets.len() <= 1024, "too many secrets");
         Ok(result)
     }
     pub fn target_doc(&mut self) -> &mut DocumentMut {
@@ -292,6 +386,11 @@ impl Config {
             .find(|s| s.path == self.target)
             .unwrap()
             .doc
+    }
+    pub fn recipient_policy(&self, secret: &str) -> &[String] {
+        self.overrides
+            .get(secret)
+            .unwrap_or(&self.memberships[&self.profile])
     }
     pub fn put_recipient(&mut self, name: &str, public: &str) -> Result<()> {
         ensure!(
@@ -313,14 +412,60 @@ impl Config {
                     "public key already has a recipient label"
                 );
             }
-            ensure!(
-                self.recipients.len() < envelope::MAX_RECIPIENTS,
-                "at most 32 recipients are supported"
-            );
         }
         write_public(self.target_doc(), name, public);
         self.recipients.insert(name.into(), public.into());
         Ok(())
+    }
+    pub fn enroll_recipient(&mut self, alias: &str, public: &str) -> Result<()> {
+        self.put_recipient(alias, public)?;
+        let profile = self.profile.clone();
+        let members = self.memberships.entry(profile.clone()).or_default();
+        if !members.iter().any(|n| n == alias) {
+            members.push(alias.into());
+        }
+        ensure!(
+            members.len() <= envelope::MAX_RECIPIENTS,
+            "at most 32 recipients per profile"
+        );
+        self.persist_profile()
+    }
+    pub fn persist_profile(&mut self) -> Result<()> {
+        let profile = self.profile.clone();
+        if profile != "default"
+            && !self.target_doc().contains_key("profiles")
+            && !self.memberships["default"].is_empty()
+        {
+            // Before turning a legacy directory into a shared one, pin its prior
+            // membership. In particular, never infer it from the just-added alias.
+            self.persist_members("default")?;
+        }
+        self.persist_members(&profile)
+    }
+    fn persist_members(&mut self, profile: &str) -> Result<()> {
+        let names = self.memberships[profile].clone();
+        for alias in &names {
+            let public = self
+                .recipients
+                .get(alias)
+                .with_context(|| format!("unknown recipient {alias} in profile {profile}"))?
+                .clone();
+            write_public(self.target_doc(), alias, &public);
+        }
+        let table = nested(section(self.target_doc(), "profiles"), profile);
+        set_names(table, &names);
+        Ok(())
+    }
+    pub fn secret_table(&mut self) -> &mut dyn TableLike {
+        let profile = self.profile.clone();
+        if profile == "default" {
+            section(self.target_doc(), "secrets")
+        } else {
+            nested(
+                nested(section(self.target_doc(), "profiles"), &profile),
+                "secrets",
+            )
+        }
     }
     pub fn put_secret(&mut self, name: &str, secret: &Secret) {
         // Persist public dependencies too: a project file remains portable and --file works.
@@ -328,28 +473,15 @@ impl Config {
             let public = self.recipients[alias].clone();
             write_public(self.target_doc(), alias, &public);
         }
-        let secrets = section(self.target_doc(), "secrets");
+        let explicit = self.overrides.contains_key(name);
+        let secrets = self.secret_table();
         let entry = secrets
             .entry(name)
             .or_insert(Item::Value(Value::InlineTable(InlineTable::new())))
             .as_table_like_mut()
             .expect("validated secret entry");
-        // Keep comments/formatting on legacy display lists, but don't add one.
-        if let Some(recipients) = entry.get_mut("recipients").and_then(Item::as_array_mut) {
-            recipients.retain(|v| {
-                secret
-                    .recipients
-                    .iter()
-                    .any(|s| Some(s.as_str()) == v.as_str())
-            });
-            for alias in &secret.recipients {
-                if !recipients
-                    .iter()
-                    .any(|v| v.as_str() == Some(alias.as_str()))
-                {
-                    recipients.push(alias.as_str());
-                }
-            }
+        if explicit {
+            set_names(entry, &secret.recipients);
         }
         let item = entry
             .entry("value")
@@ -391,6 +523,32 @@ impl Config {
         temporary.persist(&self.target)?;
         fs::File::open(parent)?.sync_all()?;
         Ok(())
+    }
+}
+
+fn nested<'a>(table: &'a mut dyn TableLike, name: &str) -> &'a mut dyn TableLike {
+    // TableLike::insert converts a child to a value for an inline parent.
+    if !table.contains_key(name) {
+        table.insert(name, Item::Table(Table::new()));
+    }
+    table
+        .get_mut(name)
+        .expect("existing or inserted section")
+        .as_table_like_mut()
+        .expect("validated table")
+}
+
+fn set_names(table: &mut dyn TableLike, names: &[String]) {
+    let values = table
+        .entry("recipients")
+        .or_insert(toml_edit::value(toml_edit::Array::new()))
+        .as_array_mut()
+        .expect("validated recipients");
+    values.retain(|v| names.iter().any(|n| Some(n.as_str()) == v.as_str()));
+    for name in names {
+        if !values.iter().any(|v| v.as_str() == Some(name)) {
+            values.push(name.as_str());
+        }
     }
 }
 

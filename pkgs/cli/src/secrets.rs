@@ -148,7 +148,7 @@ pub fn serve(
         match request.operation.as_str() {
             #[cfg(target_os = "macos")]
             "decrypt-managed" => {
-                use seccy_core::{Mode, envelope::Envelope, state::State, storage::Paths};
+                use seccy_core::{envelope::Envelope, state::State, storage::Paths};
                 use zeroize::Zeroizing;
                 #[derive(Deserialize)]
                 #[serde(deny_unknown_fields)]
@@ -164,10 +164,12 @@ pub fn serve(
                     .map_err(|_| anyhow::anyhow!("invalid managed secrets request"))?;
                 let state = State::load(&Paths::from_env()?)?;
                 ensure!(
-                    state.keys.get(&identity.name).is_some_and(|r| r.secrets)
-                        && identity.mode == Mode::Prompt
+                    state
+                        .keys
+                        .get(&identity.name)
+                        .is_some_and(|r| r.secrets && r.pinned_policy().kind == "secure-enclave")
                         && identity.permits(seccy_core::config::Use::Secrets),
-                    "key is not enrolled for managed secrets with prompt authorization"
+                    "key is not enrolled for managed secrets"
                 );
                 let envelope = Envelope::parse(&managed.value, &managed.name)?;
                 let wrapped = envelope
@@ -195,11 +197,12 @@ pub fn serve(
                     )),
                 )?);
                 let plaintext = envelope.decrypt(&file_key)?;
+                seccy_macos::notify_managed(&caller, [(identity, managed.name.as_str())])?;
                 Ok(json!({"ok": true, "value_base64": STANDARD.encode(&*plaintext)}))
             }
             #[cfg(target_os = "macos")]
             "decrypt-managed-batch" => {
-                use seccy_core::{Mode, envelope::Envelope, state::State, storage::Paths};
+                use seccy_core::{envelope::Envelope, state::State, storage::Paths};
                 #[derive(Deserialize)]
                 #[serde(deny_unknown_fields)]
                 struct Entry {
@@ -224,10 +227,10 @@ pub fn serve(
                         .find(|key| key.name == entry.key)
                         .context("key is not configured and provisioned in the agent")?;
                     ensure!(
-                        state.keys.get(&identity.name).is_some_and(|r| r.secrets)
-                            && identity.mode == Mode::Prompt
-                            && identity.permits(seccy_core::config::Use::Secrets),
-                        "key is not enrolled for managed secrets with prompt authorization"
+                        state.keys.get(&identity.name).is_some_and(
+                            |r| r.secrets && r.pinned_policy().kind == "secure-enclave"
+                        ) && identity.permits(seccy_core::config::Use::Secrets),
+                        "key is not enrolled for managed secrets"
                     );
                     let envelope = Envelope::parse(&entry.value, &entry.name)?;
                     ensure!(
@@ -266,6 +269,12 @@ pub fn serve(
                 for ((_, envelope, _), key) in prepared.iter().zip(file_keys) {
                     values.push(STANDARD.encode(&*envelope.decrypt(&key)?));
                 }
+                seccy_macos::notify_managed(
+                    &caller,
+                    prepared
+                        .iter()
+                        .map(|(key, _, info)| (*key, info.name.as_str())),
+                )?;
                 Ok(json!({"ok": true, "values_base64": &*values}))
             }
             "check" => {

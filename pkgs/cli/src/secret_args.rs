@@ -3,6 +3,13 @@ use usage_rs::{Args, Subcommands};
 
 #[derive(Args)]
 pub struct SecretsArgs {
+    #[usage(flatten)]
+    pub scope: SecretScope,
+    #[usage(subcommand)]
+    pub command: SecretsCommand,
+}
+#[derive(Args)]
+pub struct SecretScope {
     /// Use only the user secrets.toml
     #[usage(short = 'g', long, global)]
     pub global: bool,
@@ -12,8 +19,9 @@ pub struct SecretsArgs {
     /// Key handle for decryption (SECCY_IDENTITY overrides this; otherwise match automatically)
     #[usage(short = 'i', long, global)]
     pub identity: Option<String>,
-    #[usage(subcommand)]
-    pub command: SecretsCommand,
+    /// Select a secrets profile (default: default)
+    #[usage(short = 'p', long, global)]
+    pub profile: Option<String>,
 }
 #[derive(Subcommands)]
 pub enum SecretsCommand {
@@ -28,7 +36,7 @@ pub enum SecretsCommand {
     /// Execute a command with secrets in its environment; use -- before command
     #[usage(alias = "x")]
     Exec(ExecArgs),
-    /// Enroll an existing prompt key for managed secrets and add its public recipient
+    /// Enroll a key and add its public recipient to this profile
     Enroll(EnrollArgs),
     /// Re-encrypt active-file secrets to the current recipients, atomically
     Reencrypt(crate::Empty),
@@ -53,8 +61,18 @@ pub struct NameArgs {
 }
 #[derive(Args)]
 pub struct ExecArgs {
+    /// Include a named bundle; repeat or separate names with commas
+    #[usage(short = 'b', long = "bundle", alias = "bundles", var)]
+    pub bundles: Vec<String>,
     /// Optional NAME or SOURCE:DEST bindings followed by -- and the command with arguments
     pub args: Vec<String>,
+}
+#[derive(Args)]
+pub struct TopExec {
+    #[usage(flatten)]
+    pub scope: SecretScope,
+    #[usage(flatten)]
+    pub exec: ExecArgs,
 }
 #[derive(Args)]
 pub struct EnrollArgs {

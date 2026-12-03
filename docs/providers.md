@@ -27,7 +27,8 @@ name = "Machine secrets"
 agent operations and secrets access. Secrets-only keys are not advertised by the SSH
 agent. SSH authentication and SSHSIG signing are checked independently; an unrecognized
 signing payload is rejected for an explicitly restricted key. Managed secrets also
-require prompt mode and enrollment with `seccy s enroll secrets`.
+require enrollment with `seccy s enroll secrets`; Secure Enclave supports prompt
+and notify keys. See [profiles and bundles](secrets.md#profiles-and-bundles).
 
 Legacy keys without `use` retain their previous permissions and enrollment behavior.
 `name` is display text; the table name remains the stable CLI key handle.

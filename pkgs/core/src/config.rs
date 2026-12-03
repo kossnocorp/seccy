@@ -548,10 +548,6 @@ impl Config {
             "existing machine providers do not accept portable bind"
         );
         if let Some(u) = &k.uses {
-            ensure!(
-                !u.0.contains(&Use::Secrets) || mode == Mode::Prompt,
-                "managed secrets require mode=prompt"
-            );
             if matches!(p.kind.as_str(), "fido2-ssh" | "fido2-preview-sign") {
                 ensure!(
                     !u.0.contains(&Use::Secrets) && !u.0.contains(&Use::OpenpgpSign),

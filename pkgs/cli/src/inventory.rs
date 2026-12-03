@@ -882,12 +882,10 @@ fn rebuild(
     let replacement_mode = mode.unwrap_or(old.mode);
     ensure!(
         replacement_mode != seccy_core::Mode::Notify
-            || (seccy_core::config::platform_kind() == "secure-enclave"
-                && old
-                    .uses
-                    .as_ref()
-                    .is_none_or(|u| !u.0.contains(&seccy_core::config::Use::Secrets))),
-        "notify mode is not supported for this provider or secrets usage"
+            || (old.pinned_policy().kind == "secure-enclave"
+                && name != "touchid"
+                && state.touchid.as_deref() != Some(name)),
+        "notify mode requires a Secure Enclave key other than the built-in Touch ID identity"
     );
     let source_config = Config::load(&old.config)?;
     let mut policy = if source_config.keys.contains_key(name) {

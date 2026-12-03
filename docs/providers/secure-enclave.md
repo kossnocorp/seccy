@@ -37,7 +37,7 @@ device-only Keychain protection and require the Mac to be unlocked.
 | `mode = "prompt"`, `verify = "biometry-any"` | Default for new prompt keys. Biometric approval for private use; adding or removing fingerprints does not invalidate the key. A newly enrolled fingerprint can authorize it. |
 | `mode = "prompt"`, `verify = "biometry-current-set"` | Biometric approval tied to the enrolled set. Changing that set invalidates access. Legacy prompt keys without a recorded verification choice retain this policy. |
 | `mode = "prompt"`, `verify = "user-presence"` | The user can approve with biometrics **or the system password**. Choose this explicitly if password fallback is acceptable. |
-| `mode = "notify"` | No per-operation approval. A signing notification reports use after the fact. Not eligible for managed secrets. |
+| `mode = "notify"` | No per-operation approval. Signing and enrolled managed-secret decryption report use after the fact. Use a separate recipient/profile for low-risk secrets. |
 
 The Enclave protects the long-term private key; macOS enforces its access
 control. The agent and OS are trusted to present the request and handle its
