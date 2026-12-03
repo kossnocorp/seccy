@@ -587,6 +587,63 @@ fn rebuild_all_requires_confirmation_before_any_hardware_operation() {
             before
         );
     }
+
+    // A real terminal declining two rotations must get two distinct prompts;
+    // neither generation should require contacting the hardware.
+    let mut second = state.keys["auth"].clone();
+    let point = p256::SecretKey::from_slice(&[2; 32])
+        .unwrap()
+        .public_key()
+        .to_encoded_point(false);
+    let id = seccy_core::Identity::new("other", second.mode, point.as_bytes()).unwrap();
+    second.public_key = Some(id.public_key);
+    second.fingerprint = Some(id.fingerprint);
+    state.keys.insert("other".into(), second);
+    state.save(&paths).unwrap();
+    let before = std::fs::read(paths.state.join("state.toml")).unwrap();
+    use std::{io::Write, os::fd::FromRawFd, ptr};
+    let (mut master, mut slave) = (-1, -1);
+    assert_eq!(
+        unsafe {
+            libc::openpty(
+                &mut master,
+                &mut slave,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                ptr::null_mut(),
+            )
+        },
+        0
+    );
+    let mut terminal = unsafe { std::fs::File::from_raw_fd(master) };
+    let stdin = unsafe { std::fs::File::from_raw_fd(slave) };
+    terminal.write_all(b"n\nn\n").unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_seccy"))
+        .args(["rebuild", "--json"])
+        .env("HOME", dir.path())
+        .env("XDG_CONFIG_HOME", dir.path().join(".config"))
+        .env("XDG_STATE_HOME", dir.path().join(".local/state"))
+        .stdin(stdin)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let prompts = String::from_utf8(result.stderr).unwrap();
+    for key in ["auth", "other"] {
+        assert!(prompts.contains(&format!("Rebuild {key}:")));
+    }
+    let json: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(json["keys"].as_array().unwrap().len(), 2);
+    assert!(
+        json["keys"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|k| k["skipped"] == true)
+    );
+    assert_eq!(
+        std::fs::read(paths.state.join("state.toml")).unwrap(),
+        before
+    );
 }
 
 #[test]

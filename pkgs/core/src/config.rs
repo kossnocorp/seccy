@@ -107,6 +107,7 @@ pub struct Provider {
     pub mode: Option<Mode>,
     pub verify: Option<String>,
     pub slot: Option<String>,
+    #[serde(alias = "algo")]
     pub algorithm: Option<String>,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -127,6 +128,7 @@ pub struct KeyConfig {
     pub auth: Option<String>,
     pub verify: Option<String>,
     pub slot: Option<String>,
+    #[serde(alias = "algo")]
     pub algorithm: Option<String>,
     #[serde(rename = "use")]
     pub uses: Option<Many<Use>>,
@@ -435,6 +437,7 @@ impl Config {
                 };
                 let p = self.parameters(k, selected);
                 self.validate_parameters(&p)?;
+                validate_algorithm_use(k, &p)?;
             }
         }
         Ok(())
@@ -503,9 +506,11 @@ impl Config {
         }
         if let Some(algorithm) = &p.algorithm {
             ensure!(
-                algorithm == "p256"
-                    && matches!(p.kind.as_str(), "secure-enclave" | "tpm-fido2-hmac" | "piv"),
-                "algorithm selection is not supported for this provider"
+                (algorithm == "p256"
+                    && matches!(p.kind.as_str(), "secure-enclave" | "tpm-fido2-hmac" | "piv"))
+                    || (p.kind == "secure-enclave" && crate::kem::Kem::parse(algorithm).is_some()),
+                "algorithm {algorithm} is not implemented for {}; see seccy providers algorithms",
+                p.kind
             );
         }
         ensure!(
@@ -538,6 +543,7 @@ impl Config {
         };
         let p = self.parameters(k, selected);
         self.validate_parameters(&p)?;
+        validate_algorithm_use(k, &p)?;
         let mode = p.mode.unwrap_or(Mode::Prompt);
         ensure!(
             mode != Mode::Notify || p.verify.is_none(),
@@ -594,11 +600,10 @@ impl Config {
             auth: p.auth,
             verify: p.verify,
             slot: p.slot,
-            algorithm: if matches!(p.kind.as_str(), "secure-enclave" | "tpm-fido2-hmac") {
-                None
-            } else {
-                p.algorithm
-            },
+            algorithm: p.algorithm.or_else(|| {
+                matches!(p.kind.as_str(), "secure-enclave" | "tpm-fido2-hmac" | "piv")
+                    .then(|| "p256".into())
+            }),
         })
     }
     pub fn resolve(&self, name: &str) -> Result<Resolved> {
@@ -673,12 +678,21 @@ impl Config {
             file.take(1024 * 1024 + 1).read_to_string(&mut text)?;
             ensure!(text.len() <= 1024 * 1024, "configuration exceeds 1 MiB");
             // Validate fields in each layer too, without requiring cross-layer references.
-            let next: toml::Value =
+            let mut next: toml::Value =
                 toml::from_str(&text).with_context(|| format!("invalid config {}", p.display()))?;
             let _: Config = next
                 .clone()
                 .try_into()
                 .with_context(|| format!("invalid config {}", p.display()))?;
+            for section in ["keys", "providers"] {
+                if let Some(entries) = next.get_mut(section).and_then(|s| s.as_table_mut()) {
+                    for entry in entries.iter_mut().filter_map(|(_, v)| v.as_table_mut()) {
+                        if let Some(algo) = entry.remove("algo") {
+                            entry.insert("algorithm".into(), algo);
+                        }
+                    }
+                }
+            }
             merge(&mut value, next, "", &p, &mut provenance);
             sources.push(p);
         }
@@ -693,6 +707,21 @@ impl Config {
             .map(|(name,_)|format!("keys.{name}: github/gitlab fields are deprecated; use forge and explicit use (review role changes before migration)"))
             .collect()
     }
+}
+fn validate_algorithm_use(key: &KeyConfig, p: &Provider) -> Result<()> {
+    if p.algorithm
+        .as_deref()
+        .and_then(crate::kem::Kem::parse)
+        .is_some()
+    {
+        ensure!(
+            key.uses.as_ref().is_some_and(|u| u.0 == [Use::Secrets])
+                && key.github_roles().is_empty()
+                && key.ssh_roles(Forge::Gitlab).is_empty(),
+            "ML-KEM keys require use=secrets and cannot sign"
+        );
+    }
+    Ok(())
 }
 impl Resolved {
     /// Defaults apply at creation only. An omitted value never changes an existing ACL.

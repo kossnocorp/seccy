@@ -341,7 +341,8 @@ Generation public files live in `keys/generations/key_<full-hash>.pub`;
 `keys/personal.pub` continues to follow the active generation, preserving SSH/Git
 configuration paths. JSON inventory includes `storage_id` and
 `generation_public_key_path`. Legacy Keychain/vault bindings remain readable.
-`seccy rebuild` confirms once before rebuilding all active registered keys;
+`seccy rebuild` asks before replacing **each** active key. Answering `n` skips that key;
+interrupting stops the run and keeps completed replacements. Use `--yes` for unattended rotation.
 `seccy rebuild personal` targets one key. Each replacement creates a fresh generation, atomically switches the
 registry alias, and updates the public files. The prior generation remains in
 the registry under its full key ID; it is not advertised for SSH or synced to
@@ -351,6 +352,12 @@ If a public-file write fails after the registry switch, `seccy sync` repairs it.
 
 For Touch ID enrollment changes and secret recovery, see
 [recovery instructions](docs/secrets.md#touch-id-changes-and-recovery).
+
+For a post-quantum secrets recipient, set `use = "secrets"` and
+`algo = "ml-kem-768"` or `"ml-kem-1024"` on a Secure Enclave key.
+P-256 remains the default. `seccy providers algorithms` lists Secure Enclave and
+YubiKey PIV algorithms, their uses and their Seccy implementation status.
+See [provider configuration](docs/providers.md#secrets-key-algorithms) for requirements and rotation.
 
 ```sh
 seccy remove personal        # asks for confirmation, default No

@@ -1,6 +1,7 @@
 //! Portable configuration, key-store interface, and OpenSSH agent protocol.
 pub mod agent;
 pub mod envelope;
+pub mod kem;
 pub mod payload;
 pub mod presentation;
 pub mod process;
@@ -56,7 +57,12 @@ impl Identity {
     }
 
     pub fn permits(&self, usage: config::Use) -> bool {
-        self.uses.as_ref().is_none_or(|u| u.0.contains(&usage))
+        (self.kem().is_none() || usage == config::Use::Secrets)
+            && self.uses.as_ref().is_none_or(|u| u.0.contains(&usage))
+    }
+
+    pub fn kem(&self) -> Option<kem::Kem> {
+        kem::Kem::from_recipient(&self.public_key)
     }
 
     /// Full SHA-256 fingerprint in a filesystem/Keychain-safe encoding.
@@ -109,6 +115,13 @@ impl Identity {
 
     pub fn with_email(mut self, email: Option<&str>) -> Self {
         let comment = email.unwrap_or(&self.name);
+        if self.kem().is_some() {
+            self.public_key = format!(
+                "{} {comment}",
+                self.public_key.split_whitespace().next().unwrap()
+            );
+            return self;
+        }
         self.public_key = format!(
             "ecdsa-sha2-nistp256 {} {comment}",
             STANDARD.encode(&self.blob)
@@ -126,19 +139,24 @@ impl Identity {
         agent::string(&mut blob, agent::ALGORITHM);
         agent::string(&mut blob, b"nistp256");
         agent::string(&mut blob, point);
-        Ok(Self {
+        let public = format!("ecdsa-sha2-nistp256 {}", STANDARD.encode(&blob));
+        Ok(Self::from_blob(name, mode, blob, &public))
+    }
+
+    fn from_blob(name: &str, mode: Mode, blob: Vec<u8>, public: &str) -> Self {
+        Self {
             display_name: None,
             uses: None,
             name: name.into(),
             storage_id: name.into(),
             mode,
-            public_key: format!("ecdsa-sha2-nistp256 {} {name}", STANDARD.encode(&blob)),
+            public_key: format!("{public} {name}"),
             fingerprint: format!(
                 "SHA256:{}",
                 STANDARD.encode(Sha256::digest(&blob)).trim_end_matches('=')
             ),
             blob,
-        })
+        }
     }
 }
 
@@ -301,11 +319,19 @@ impl Caller {
 
 /// Implementations return ASN.1 DER ECDSA signatures over SHA-256(message).
 pub trait KeyStore {
+    fn check_creation_policy(&self, _policy: &config::Resolved) -> Result<()> {
+        Ok(())
+    }
+
     fn create_generation_with_policy(
         &self,
         name: &str,
         policy: &config::Resolved,
     ) -> Result<Identity> {
+        ensure!(
+            policy.algorithm.as_deref().is_none_or(|a| a == "p256"),
+            "backend does not implement the requested key algorithm"
+        );
         self.create_generation(name, policy.mode)
     }
 
@@ -338,6 +364,10 @@ pub fn pending_key_id() -> String {
 /// Parse our P-256 public representation without needing the private key.
 pub fn identity_from_public(name: &str, mode: Mode, public: &str) -> Result<Identity> {
     let mut fields = public.split_whitespace();
+    if let Some(suite) = kem::Kem::from_recipient(public) {
+        let raw = suite.decode(fields.next().unwrap())?;
+        return suite.identity(name, mode, &raw);
+    }
     ensure!(
         fields.next() == Some("ecdsa-sha2-nistp256"),
         "invalid public key algorithm"

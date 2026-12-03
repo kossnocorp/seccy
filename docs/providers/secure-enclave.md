@@ -2,7 +2,10 @@
 
 Choose this provider for a key that stays on one Mac. It generates non-exportable
 P-256 keys in the Secure Enclave for SSH authentication, SSHSIG (including Git),
-and decryption. Encryption needs only the public recipient. Copying the public
+and decryption by default. For secrets-only keys on compatible macOS 26+ systems,
+set `algo = "ml-kem-768"` or `"ml-kem-1024"` for post-quantum encapsulation.
+See [algorithm selection and rotation](../providers.md#secrets-key-algorithms).
+Encryption needs only the public recipient. Copying the public
 key or Seccy registry to another Mac does not transfer decryption access.
 
 ## Provision a key
@@ -57,3 +60,11 @@ Rebuild retains the old generation **with its original policy**; it can still
 decrypt old ciphertext only if the original key is accessible. Rebuilding an
 invalidated key cannot restore that access. See [Touch ID changes and
 recovery](../secrets.md#touch-id-changes-and-recovery).
+
+To check an ML-KEM deployment, use the signed app with a disposable `use = "secrets"`
+key. Provision it twice and verify the fingerprint stays the same. Enroll it, write
+a test secret, restart the agent and decrypt (try cancelling Touch ID first).
+Change `algo` from `ml-kem-768` to `ml-kem-1024` and decline provisioning once:
+the on-disk binding must be unchanged. Approve on the next run, verify the original
+secret still decrypts through the retired generation, then enroll the new
+recipient and verify decryption after re-encryption.

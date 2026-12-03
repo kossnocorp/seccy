@@ -71,6 +71,22 @@ mod tests {
     struct Generations(Store);
     #[cfg(target_os = "macos")]
     impl KeyStore for Generations {
+        fn create_generation_with_policy(
+            &self,
+            name: &str,
+            p: &seccy_core::config::Resolved,
+        ) -> Result<Identity> {
+            if let Some(k) = p.algorithm.as_deref().and_then(seccy_core::kem::Kem::parse) {
+                let mut keys = self.0.0.lock().unwrap();
+                let mut raw = vec![0; k.public_len()];
+                *raw.last_mut().unwrap() = keys.len() as u8;
+                let mut id = k.identity(name, p.mode, &raw)?;
+                id.storage_id = id.key_id();
+                keys.insert(id.storage_id.clone(), id.clone());
+                return Ok(id);
+            }
+            self.create_generation(name, p.mode)
+        }
         fn create_generation(&self, name: &str, mode: Mode) -> Result<Identity> {
             use p256::elliptic_curve::sec1::ToEncodedPoint;
             let mut keys = self.0.0.lock().unwrap();
@@ -171,6 +187,93 @@ mod tests {
             state.keys["auth"].pinned_policy().verify.as_deref(),
             Some("biometry-any")
         );
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn algorithm_rotation_confirms_each_key_and_backfills_legacy_without_rotating() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::resolve(Some(dir.path()), |_| None).unwrap();
+        fs::create_dir_all(paths.config.parent().unwrap()).unwrap();
+        fs::create_dir_all(&paths.state).unwrap();
+        let initial = "[keys.a]\nuse='secrets'\n[keys.b]\nuse='secrets'\n";
+        fs::write(&paths.config, initial).unwrap();
+        let store = Generations(Store::default());
+        let mut state = State::default();
+        provision(
+            &store,
+            &Config::load(&paths.config).unwrap(),
+            &paths.config,
+            &paths,
+            &mut state,
+            None,
+        )
+        .unwrap();
+        let before = state.keys.clone();
+        for key in state.keys.values_mut() {
+            key.policy.as_mut().unwrap().algorithm = None;
+            key.secrets = true;
+        }
+        state.keys.get_mut("a").unwrap().policy = None;
+        state.save(&paths).unwrap();
+        let next = initial.replace("use='secrets'", "use='secrets'\nalgo='ml-kem-768'");
+        fs::write(&paths.config, next).unwrap();
+        let config = Config::load(&paths.config).unwrap();
+        state = State::load(&paths).unwrap();
+        let asked = std::cell::RefCell::new(Vec::new());
+        let result = provision_inner(
+            &store,
+            &config,
+            &paths.config,
+            &paths,
+            &mut state,
+            None,
+            Some(&|msg| {
+                asked.borrow_mut().push(msg.to_owned());
+                Ok(msg.starts_with("Rebuild b:"))
+            }),
+        )
+        .unwrap();
+        assert_eq!(asked.into_inner().len(), 2);
+        assert_eq!(result[0]["skipped"], true);
+        assert_eq!(state.keys["a"].fingerprint, before["a"].fingerprint);
+        assert_eq!(
+            state.keys["a"]
+                .policy
+                .as_ref()
+                .unwrap()
+                .algorithm
+                .as_deref(),
+            Some("p256")
+        );
+        let retired = result[1]["retired"].as_str().unwrap();
+        state = State::load(&paths).unwrap();
+        assert!(state.keys[retired].secrets);
+        assert!(state.keys[retired].retired);
+        assert_eq!(
+            state
+                .identity(&store, retired)
+                .unwrap()
+                .unwrap()
+                .fingerprint,
+            *before["b"].fingerprint.as_ref().unwrap()
+        );
+        assert!(!state.keys["b"].secrets);
+        assert_eq!(
+            state.keys["b"].pinned_policy().algorithm.as_deref(),
+            Some("ml-kem-768")
+        );
+        provision_inner(
+            &store,
+            &config,
+            &paths.config,
+            &paths,
+            &mut state,
+            Some("b"),
+            Some(&|_| panic!("unchanged algorithm must not prompt")),
+        )
+        .unwrap();
+        assert_eq!(state.keys.len(), 3);
     }
 
     #[test]
@@ -604,8 +707,13 @@ fn absolute_source(path: &Path) -> Result<std::path::PathBuf> {
 }
 
 pub fn confirm(yes: bool, message: &str) -> Result<()> {
+    ensure!(ask(yes, message)?, "cancelled");
+    Ok(())
+}
+
+fn ask(yes: bool, message: &str) -> Result<bool> {
     if yes {
-        return Ok(());
+        return Ok(true);
     }
     ensure!(
         std::io::stdin().is_terminal(),
@@ -614,12 +722,14 @@ pub fn confirm(yes: bool, message: &str) -> Result<()> {
     eprint!("{message} [y/N] ");
     std::io::stderr().flush()?;
     let mut answer = String::new();
-    std::io::stdin().read_line(&mut answer)?;
     ensure!(
-        matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes"),
-        "cancelled"
+        std::io::stdin().read_line(&mut answer)? > 0,
+        "confirmation interrupted"
     );
-    Ok(())
+    Ok(matches!(
+        answer.trim().to_ascii_lowercase().as_str(),
+        "y" | "yes"
+    ))
 }
 
 fn remove_public(paths: &Paths, name: &str) -> Result<()> {
@@ -647,6 +757,7 @@ fn reported_info(
     Ok(info)
 }
 
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn provision(
     store: &impl KeyStore,
     config: &Config,
@@ -655,6 +766,21 @@ pub(crate) fn provision(
     state: &mut State,
     selected: Option<&str>,
 ) -> Result<Vec<serde_json::Value>> {
+    provision_inner(store, config, source, paths, state, selected, None)
+}
+
+type RotationPrompt<'a> = Option<&'a dyn Fn(&str) -> Result<bool>>;
+
+fn provision_inner(
+    store: &impl KeyStore,
+    config: &Config,
+    source: &Path,
+    paths: &Paths,
+    state: &mut State,
+    selected: Option<&str>,
+    approve: RotationPrompt<'_>,
+) -> Result<Vec<serde_json::Value>> {
+    let mut rotations = std::collections::BTreeMap::new();
     let mut scoped;
     let config = if let Some(name) = selected {
         ensure!(
@@ -688,8 +814,19 @@ pub(crate) fn provision(
                 !old.retired,
                 "configuration names a retired generation; use its active alias"
             );
+            let pinned = old.pinned_policy();
+            let mut compare = policy.clone();
+            if approve.is_some() && pinned.algorithm != policy.algorithm {
+                store.check_creation_policy(&policy)?;
+                compare.algorithm = pinned.algorithm.clone();
+                let mut replacement = policy.clone();
+                if replacement.verify.is_none() {
+                    replacement.verify = pinned.verify.clone();
+                }
+                rotations.insert(name.clone(), replacement.for_creation());
+            }
             ensure!(
-                old.mode == policy.mode && policy.matches_existing(&old.pinned_policy()),
+                old.mode == policy.mode && compare.matches_existing(&pinned),
                 "migration_required: key {name} provider or mode changed; preserve the old key and migrate explicitly"
             );
         }
@@ -703,6 +840,15 @@ pub(crate) fn provision(
     let mut output = Vec::new();
     for (name, record) in &targets.keys {
         if record.retired {
+            continue;
+        }
+        if let Some(policy) = rotations.get(name) {
+            if !approve.unwrap()(&rotation_message(name, record, policy))? {
+                output.push(json!({"key":name,"skipped":true}));
+                continue;
+            }
+            let result = persist_replacement(store, state, paths, name, policy, Some(&source))?;
+            output.push(result);
             continue;
         }
         let binding = record.storage_id.as_deref().unwrap_or(name);
@@ -744,6 +890,13 @@ pub(crate) fn provision(
         } else {
             creation_policy.clone()
         };
+        if let Some(id) = &existing {
+            ensure!(
+                id.kem().map_or("p256", |k| k.name())
+                    == actual_policy.algorithm.as_deref().unwrap_or("p256"),
+                "migration_required: existing hardware key algorithm differs; refusing to relabel {name}"
+            );
+        }
         let (identity, created) = if let Some(identity) = existing {
             ensure!(
                 record
@@ -855,30 +1008,23 @@ fn rebuild_targets(state: &State, selected: Option<&str>) -> Result<Vec<String>>
     Ok(targets)
 }
 
+#[cfg(test)]
 fn rebuild(
     store: &impl KeyStore,
     state: &mut State,
     name: &str,
     mode: Option<seccy_core::Mode>,
 ) -> Result<(seccy_core::Identity, String)> {
-    let old = state
-        .keys
-        .get(name)
-        .context("key is not registered")?
-        .clone();
-    ensure!(
-        !old.retired,
-        "cannot rebuild a retired generation; select its active alias"
-    );
-    let public = old
-        .public_key
-        .as_deref()
-        .context("key has no recorded public identity")?;
-    let old_id = seccy_core::identity_from_public(name, old.mode, public)?.key_id();
-    ensure!(
-        !state.keys.contains_key(&old_id),
-        "retained generation ID conflicts with an existing registry entry"
-    );
+    let policy = rebuild_policy(state, name, mode)?;
+    replace_generation(store, state, name, &policy)
+}
+
+fn rebuild_policy(
+    state: &State,
+    name: &str,
+    mode: Option<seccy_core::Mode>,
+) -> Result<seccy_core::config::Resolved> {
+    let old = state.keys.get(name).context("key is not registered")?;
     let replacement_mode = mode.unwrap_or(old.mode);
     ensure!(
         replacement_mode != seccy_core::Mode::Notify
@@ -904,12 +1050,54 @@ fn rebuild(
         policy.mode != seccy_core::Mode::Notify || policy.verify.is_none(),
         "notify mode does not accept verify"
     );
-    let policy = policy.for_creation();
+    policy.ensure_available()?;
+    Ok(policy.for_creation())
+}
+
+fn rotation_message(name: &str, old: &Record, policy: &seccy_core::config::Resolved) -> String {
+    format!(
+        "Rebuild {name}: {} ({}) → {} ({})? The old generation is retired and retained for decryption. Existing ciphertext is unchanged. Enroll the replacement and re-encrypt secrets; update any SSH/signing registrations.",
+        old.pinned_policy().algorithm.as_deref().unwrap_or("p256"),
+        old.mode.as_str(),
+        policy.algorithm.as_deref().unwrap_or("p256"),
+        policy.mode.as_str()
+    )
+}
+
+fn replace_generation(
+    store: &impl KeyStore,
+    state: &mut State,
+    name: &str,
+    policy: &seccy_core::config::Resolved,
+) -> Result<(seccy_core::Identity, String)> {
+    let old = state
+        .keys
+        .get(name)
+        .context("key is not registered")?
+        .clone();
+    ensure!(
+        !old.retired,
+        "cannot rebuild a retired generation; select its active alias"
+    );
+    let public = old
+        .public_key
+        .as_deref()
+        .context("key has no recorded public identity")?;
+    let old_id = seccy_core::identity_from_public(name, old.mode, public)?.key_id();
+    ensure!(
+        !state.keys.contains_key(&old_id),
+        "retained generation ID conflicts with an existing registry entry"
+    );
     policy.ensure_available()?;
     let identity = store
-        .create_generation_with_policy(name, &policy)?
+        .create_generation_with_policy(name, policy)?
         .with_name(name)
         .with_email(old.email.as_deref());
+    ensure!(
+        identity.kem().map_or("p256", |k| k.name())
+            == policy.algorithm.as_deref().unwrap_or("p256"),
+        "backend returned the wrong algorithm"
+    );
     ensure!(
         Some(&identity.fingerprint) != old.fingerprint.as_ref(),
         "backend did not create a fresh generation"
@@ -919,15 +1107,53 @@ fn rebuild(
     retired.retired = true;
     retired.alias = Some(name.into());
     let mut replacement = old;
+    if identity.kem().is_some() {
+        replacement.uses = Some(seccy_core::config::Many(vec![
+            seccy_core::config::Use::Secrets,
+        ]));
+        replacement.github_roles = Some(Vec::new());
+        replacement.gitlab_roles.clear();
+        replacement.github = None;
+    }
     replacement.storage_id = Some(identity.storage_id.clone());
     replacement.mode = identity.mode;
-    replacement.policy = Some(policy);
+    replacement.policy = Some(policy.clone());
     replacement.public_key = Some(identity.public_key.clone());
     replacement.fingerprint = Some(identity.fingerprint.clone());
     replacement.secrets = false;
     state.keys.insert(old_id.clone(), retired);
     state.keys.insert(name.into(), replacement);
     Ok((identity, old_id))
+}
+
+fn persist_replacement(
+    store: &impl KeyStore,
+    state: &mut State,
+    paths: &Paths,
+    name: &str,
+    policy: &seccy_core::config::Resolved,
+    source: Option<&Path>,
+) -> Result<serde_json::Value> {
+    let (identity, retired) = replace_generation(store, state, name, policy)?;
+    if let Some(source) = source {
+        state.keys.get_mut(name).unwrap().config = source.into();
+    }
+    state.save(paths)?;
+    let retained = &state.keys[&retired];
+    let old_public = seccy_core::identity_from_public(
+        &retired,
+        retained.mode,
+        retained
+            .public_key
+            .as_deref()
+            .context("missing retained public key")?,
+    )?
+    .with_email(retained.email.as_deref());
+    sync_public_key(&old_public, paths)?;
+    sync_public_key(&identity, paths)?;
+    Ok(
+        json!({"ok":true,"key":name,"storage_id":identity.storage_id,"algo":policy.algorithm,"retired":retired,"public_key":identity.public_key,"fingerprint":identity.fingerprint}),
+    )
 }
 
 pub fn run(
@@ -989,35 +1215,24 @@ pub fn run(
                     "No active keys to rebuild",
                 );
             }
-            confirm(
-                args.yes,
-                &format!(
-                    "Rebuild {} active key(s): {}? SSH/signing registrations must be updated. Old keys and ciphertext are preserved.",
-                    targets.len(),
-                    targets.join(", ")
-                ),
-            )?;
             let mut results = Vec::new();
+            let mut completed = Vec::new();
             for name in &targets {
-                let result = (|| -> Result<serde_json::Value> {
-                    let (identity, retired) = rebuild(&store, &mut state, name, mode)?;
-                    // Persist each completed generation. Later failures never
-                    // undo an already completed replacement or delete old keys.
-                    state.save(paths)?;
-                    let retained = &state.keys[&retired];
-                    let old_public = seccy_core::identity_from_public(
-                        &retired, retained.mode,
-                        retained.public_key.as_deref().context("missing retained public key")?,
-                    )?.with_email(retained.email.as_deref());
-                    sync_public_key(&old_public, paths)?;
-                    sync_public_key(&identity, paths)?;
-                    Ok(json!({"ok":true,"key":name,"storage_id":identity.storage_id,
-                        "retired":retired,"public_key":identity.public_key,"fingerprint":identity.fingerprint}))
-                })().with_context(|| format!(
+                let policy = rebuild_policy(&state, name, mode)?;
+                store.check_creation_policy(&policy)?;
+                if !ask(
+                    args.yes,
+                    &rotation_message(name, &state.keys[name], &policy),
+                )? {
+                    results.push(json!({"ok":true,"key":name,"skipped":true}));
+                    continue;
+                }
+                let result = persist_replacement(&store,&mut state,paths,name,&policy,None).with_context(|| format!(
                     "rebuild failed at {name}; completed keys: {}. Inspect seccy list and run seccy sync if needed; rebuild remaining keys by name to avoid rotating completed keys again",
-                    results.iter().filter_map(|v: &serde_json::Value| v["key"].as_str()).collect::<Vec<_>>().join(", ")
+                    completed.join(", ")
                 ))?;
                 results.push(result);
+                completed.push(name.as_str());
             }
             let value = if args.name.is_some() {
                 results.remove(0)
@@ -1027,26 +1242,42 @@ pub fn run(
             emit(
                 output_mode,
                 value,
-                &format!(
-                    "Rebuilt {}. Old generations retained. Update SSH/signing registrations (seccy gh sync for GitHub or seccy glab sync for GitLab). Enroll replacement recipients, then reencrypt from working keys or use secrets reset.",
-                    targets.join(", ")
-                ),
+                &if completed.is_empty() {
+                    "No keys rebuilt".into()
+                } else {
+                    format!(
+                        "Rebuilt {}. Old generations retained. Update SSH/signing registrations (seccy gh sync for GitHub or seccy glab sync for GitLab). Enroll replacement recipients, then reencrypt from working keys or use secrets reset.",
+                        completed.join(", ")
+                    )
+                },
             )?;
         }
 
         Commands::Provision(args) => {
-            let output = provision(
+            let output = provision_inner(
                 &store,
                 config,
                 source,
                 paths,
                 &mut state,
                 args.name.as_deref(),
+                Some(&|message| ask(args.yes, message)),
             )?;
+            let mut summary = vec!["Provisioning complete".to_string()];
+            for entry in &output {
+                if let Some(id) = entry["retired"].as_str() {
+                    summary.push(format!("{} rotated; {id} retained for decryption. Enroll the replacement and re-encrypt secrets.", entry["key"].as_str().unwrap_or("key")));
+                } else if entry["skipped"] == true {
+                    summary.push(format!(
+                        "Skipped {}",
+                        entry["key"].as_str().unwrap_or("key")
+                    ));
+                }
+            }
             emit(
                 output_mode,
                 json!({"ok": true, "keys": output}),
-                "Keys provisioned and public files synced",
+                &summary.join("\n"),
             )?;
         }
         Commands::List(_) | Commands::Get(_) | Commands::Sync(_) => {

@@ -101,6 +101,7 @@ pub fn respond(
                 .find(|k| k.blob == blob)
                 .context("unknown agent key")?;
             let request_id = REQUEST_ID.fetch_add(1, Ordering::Relaxed);
+            ensure!(key.kem().is_none(), "ML-KEM keys cannot sign");
             let span = tracing::info_span!("sign", request_id, agent_pid = std::process::id(), key = %key.name, fingerprint = %key.fingerprint);
             let _entered = span.enter();
             let mut payload = crate::payload::Payload::decode(message, &key.blob);

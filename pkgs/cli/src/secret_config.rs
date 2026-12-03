@@ -310,7 +310,6 @@ impl Config {
             }
             for (name, recipient) in data.recipients {
                 ensure!(valid_id(&name), "invalid recipient alias");
-                envelope::point(&recipient)?;
                 // Inherited files may use a different label for the same key.
                 by_fp.insert(envelope::fingerprint(&recipient)?, name.clone());
                 if let Some(previous) = result.recipients.get(&name) {
@@ -410,7 +409,7 @@ impl Config {
             valid_id(name),
             "recipient alias must contain 1–64 ASCII letters, digits, underscores or hyphens"
         );
-        envelope::point(public)?;
+        envelope::fingerprint(public)?;
         if let Some(old) = self.recipients.get(name) {
             ensure!(
                 old == public,

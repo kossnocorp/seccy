@@ -146,10 +146,12 @@ struct ProviderArgs {
 }
 #[derive(Subcommands)]
 enum ProviderCommand {
+    /// List key algorithms, operations, implementation status and device requirements
+    Algorithms(Empty),
     /// List configured provider identities and their provisioning status
     List(Empty),
     /// Set up pending PIV identities (or just NAME)
-    Provision(ProvisionArgs),
+    Provision(PortableProvisionArgs),
     /// Set up a hardware identity and record its public binding
     Add(AddProviderArgs),
 }
@@ -294,9 +296,18 @@ enum ServiceCommand {
 struct Empty {}
 
 #[derive(Args)]
+struct PortableProvisionArgs {
+    /// Provision only this configured portable identity
+    name: Option<String>,
+}
+
+#[derive(Args)]
 struct ProvisionArgs {
     /// Provision only this configured key; omit to provision all keys
     name: Option<String>,
+    /// Approve individual machine key algorithm rotations without prompting
+    #[usage(short = 'y', long)]
+    yes: bool,
 }
 
 #[derive(Args)]

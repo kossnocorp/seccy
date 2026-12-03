@@ -426,6 +426,50 @@ with each key, cancel a prompt, and confirm re-encryption leaves the file intact
 on cancellation. Test malformed requests, verify unenrolled keys are rejected,
 and verify notify-only and mixed prompt/notify batches on a signed build.
 
+## Rotate a secrets key using its previous generation
+
+Suppose the machine key `vault` and the existing public recipient `vault` in
+`./seccy.toml` both refer to an enrolled, working P-256 key. To move `TOKEN`
+and the other secrets in the default profile to ML-KEM, set `algo = "ml-kem-768"`
+under `[keys.vault]` (`use = "secrets"`) in your key config. With the signed
+agent running on the same Mac:
+
+```sh
+unset SECCY_IDENTITY  # otherwise it takes precedence over --identity
+seccy provision vault  # confirm rotation; copy the retired key_… ID from the output
+old='key_…'            # substitute that full ID, not the new key's fingerprint
+seccy s enroll vault --name vault-pq --secrets ./seccy.toml
+```
+
+`vault` is the **machine key handle** passed to `enroll`; it now selects the new
+generation. `vault-pq` is its **public recipient label** in this file. Enrollment
+adds it to the profile without rewriting any ciphertext, so the old secrets
+still need the previous generation. Choose one of these next steps:
+
+- **Keep both generations as recipients** during a transition:
+  ```sh
+  seccy s reencrypt --identity "$old" --secrets ./seccy.toml
+  ```
+  `--identity` selects the private key to **read** the old ciphertext. The
+  profile's recipient list selects the public keys to **write** to. As long as
+  P-256 can unlock the file, it does not have post-quantum confidentiality.
+- **Replace the old recipient in one pass**:
+  ```sh
+  seccy s recipients remove vault --identity "$old" --secrets ./seccy.toml
+  seccy s get TOKEN --identity vault --secrets ./seccy.toml >/dev/null
+  ```
+  `recipients remove vault` removes the old **public recipient** and re-encrypts
+  affected secrets for the remaining recipients, including `vault-pq`. `get`
+  then verifies that the active `vault` generation can read `TOKEN` without
+  printing it. The retired private key stays in the registry for older files
+  and backups.
+
+These examples assume the secrets inherit the profile recipients. If a secret
+has its own `recipients` list, add `vault-pq` to that list before migration;
+enrollment does not change explicit overrides. Both commands rewrite the
+selected file atomically: cancelling a decryption leaves it as it was just
+before that command, including the new enrollment.
+
 ## Touch ID changes and recovery
 
 Older Seccy prompt keys, and new keys explicitly configured with
@@ -466,7 +510,7 @@ a working private key on another machine can recover and re-encrypt the value.
 Create replacement keys **using the same logical names**:
 
 ```sh
-seccy rebuild                 # confirms once before rebuilding all active keys
+seccy rebuild                 # confirms each active key separately; No skips it
 # Or rebuild one key:
 # seccy rebuild secrets
 seccy gh sync

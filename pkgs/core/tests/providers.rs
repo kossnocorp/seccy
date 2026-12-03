@@ -4,6 +4,35 @@ use seccy_core::{
 };
 
 #[test]
+fn algorithm_overlays_and_role_restrictions() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    std::fs::write(&path,"[providers.mac]\nkind='secure-enclave'\nalgo='ml-kem-1024'\n[keys.s]\nprovider='mac'\nuse='secrets'\nalgorithm='p256'").unwrap();
+    std::fs::write(
+        dir.path().join("config.local.toml"),
+        "[keys.s]\nalgo='ml-kem-768'",
+    )
+    .unwrap();
+    assert_eq!(
+        Config::load(&path)
+            .unwrap()
+            .resolve_for("s", "macos", "test")
+            .unwrap()
+            .algorithm
+            .as_deref(),
+        Some("ml-kem-768")
+    );
+    for bad in [
+        "kind='piv'\nuse='secrets'\nalgo='ml-kem-768'",
+        "kind='secure-enclave'\nuse='ssh-sign'\nalgo='ml-kem-1024'",
+        "kind='secure-enclave'\nalgo='ml-kem-768'",
+        "use='secrets'\nalgo='p256'\nalgorithm='ml-kem-768'",
+    ] {
+        assert!(Config::parse(&format!("[keys.s]\n{bad}")).is_err());
+    }
+}
+
+#[test]
 fn defaults_selectors_and_inline_precedence() {
     let c = Config::parse("[keys.auth]\nuse='ssh-auth'").unwrap();
     assert_eq!(

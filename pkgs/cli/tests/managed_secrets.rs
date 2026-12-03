@@ -466,9 +466,17 @@ fn mock_agent_mode(
         .into(),
     };
     state.save(&paths).unwrap();
-    fs::create_dir_all(&paths.runtime).unwrap();
-    fs::set_permissions(&paths.runtime, fs::Permissions::from_mode(0o700)).unwrap();
-    let socket = paths.runtime.join("secrets.sock");
+    serve_mock_agent(&paths.runtime, key.name, responses)
+}
+
+fn serve_mock_agent(
+    runtime: &Path,
+    expected_key: String,
+    responses: Vec<Result<Vec<u8>, &'static str>>,
+) -> std::thread::JoinHandle<Vec<Value>> {
+    fs::create_dir_all(runtime).unwrap();
+    fs::set_permissions(runtime, fs::Permissions::from_mode(0o700)).unwrap();
+    let socket = runtime.join("secrets.sock");
     let listener = UnixListener::bind(&socket).unwrap();
     fs::set_permissions(&socket, fs::Permissions::from_mode(0o600)).unwrap();
     // Nonblocking accept gives a failing CLI test a bounded failure instead of a hang.
@@ -499,7 +507,7 @@ fn mock_agent_mode(
                 &seccy_core::agent::read_frame(&mut stream).unwrap().unwrap(),
             )
             .unwrap();
-            assert_eq!(request["key"], "test-key");
+            assert_eq!(request["key"], expected_key);
             let response = if request["operation"] == "decrypt-managed-batch" {
                 let entries: Vec<Value> =
                     serde_json::from_str(request["value"].as_str().unwrap()).unwrap();
@@ -1112,6 +1120,141 @@ fn exec_rejects_secret_names_in_the_marker_namespace() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("reserved exec fingerprint namespace"));
     assert!(!dir.join("SHOULD_NOT_EXIST").exists());
+}
+
+#[test]
+fn migrate_file_using_retired_generation_after_enrolling_replacement() {
+    use p256::elliptic_curve::sec1::ToEncodedPoint;
+    use seccy_core::{Config, state::State, storage::Paths};
+
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let file = dir.join("seccy.toml");
+    let paths = Paths::resolve(Some(dir), |name| match name {
+        "XDG_CONFIG_HOME" => Some(dir.join("config")),
+        "XDG_STATE_HOME" => Some(dir.join("state")),
+        "XDG_RUNTIME_DIR" => Some(dir.join("run")),
+        _ => None,
+    })
+    .unwrap();
+    let old = identity().with_name("vault");
+    let old_id = old.key_id();
+    let old_public = envelope::from_identity(&old).unwrap();
+    let point = p256::SecretKey::from_slice(&[2; 32]).unwrap().public_key();
+    let new = Identity::new(
+        "vault",
+        Mode::Prompt,
+        point.to_encoded_point(false).as_bytes(),
+    )
+    .unwrap();
+    let new_public = envelope::from_identity(&new).unwrap();
+    let add = |label: &str, public: &str| {
+        ok(cmd(dir)
+            .args([
+                "s",
+                "recipients",
+                "add",
+                label,
+                public,
+                "--secrets",
+                "./seccy.toml",
+                "--json",
+            ])
+            .output()
+            .unwrap());
+    };
+    let ciphertexts = |file: &Path| {
+        let doc: toml::Value = toml::from_str(&fs::read_to_string(file).unwrap()).unwrap();
+        ["FIRST", "SECOND"].map(|name| doc["secrets"][name]["value"].as_str().unwrap().to_owned())
+    };
+    add("vault", &old_public);
+    set(dir, "FIRST", b"a");
+    set(dir, "SECOND", b"b");
+    let originals = ciphertexts(&file);
+
+    // Model the two hardware bindings after rebuilding and granting enrollment.
+    // Public-only add uses the same file enrollment path as `s enroll`.
+    fs::create_dir_all(paths.config.parent().unwrap()).unwrap();
+    fs::write(&paths.config, "[keys.vault]\nuse='secrets'\n").unwrap();
+    let mut state = State::default();
+    state
+        .overlay(&Config::load(&paths.config).unwrap(), &paths.config)
+        .unwrap();
+    let active = state.keys.get_mut("vault").unwrap();
+    active.public_key = Some(new.public_key.clone());
+    active.fingerprint = Some(new.fingerprint.clone());
+    active.secrets = true;
+    let mut retired = active.clone();
+    retired.alias = Some("vault".into());
+    retired.retired = true;
+    retired.public_key = Some(old.public_key);
+    retired.fingerprint = Some(old.fingerprint.clone());
+    state.keys.insert(old_id.clone(), retired);
+    fs::create_dir_all(&paths.state).unwrap();
+    fs::set_permissions(&paths.state, fs::Permissions::from_mode(0o700)).unwrap();
+    state.save(&paths).unwrap();
+    add("vault-pq", &new_public);
+    assert_eq!(ciphertexts(&file), originals);
+    let enrolled = fs::read(&file).unwrap();
+
+    let migrate = |operation: &[&str], target: &str, cancel: bool| {
+        let server = serve_mock_agent(
+            &paths.runtime,
+            old_id.clone(),
+            vec![
+                Ok(b"a".to_vec()),
+                if cancel {
+                    Err("cancelled")
+                } else {
+                    Ok(b"b".to_vec())
+                },
+            ],
+        );
+        let out = cmd(dir)
+            .arg("s")
+            .args(operation)
+            .args(["--secrets", target, "--identity", &old_id, "--json"])
+            .output()
+            .unwrap();
+        let requests = server.join().unwrap();
+        for (request, expected) in requests.iter().zip(&originals) {
+            let managed: Value = serde_json::from_str(request["value"].as_str().unwrap()).unwrap();
+            assert_eq!(managed["value"], expected.as_str());
+        }
+        out
+    };
+    // Both migration choices start from the same old-only ciphertext.
+    fs::write(dir.join("transition.toml"), &enrolled).unwrap();
+    ok(migrate(&["reencrypt"], "transition.toml", false));
+    for (name, value) in ["FIRST", "SECOND"]
+        .into_iter()
+        .zip(ciphertexts(&dir.join("transition.toml")))
+    {
+        envelope::Envelope::parse(&value, name)
+            .unwrap()
+            .matches(&[old_public.clone(), new_public.clone()])
+            .unwrap();
+    }
+    let remove = ["recipients", "remove", "vault"];
+    let cancelled = migrate(&remove, "seccy.toml", true);
+    assert!(!cancelled.status.success());
+    assert!(String::from_utf8_lossy(&cancelled.stdout).contains("cancelled"));
+    assert_eq!(fs::read(&file).unwrap(), enrolled);
+    ok(migrate(&remove, "seccy.toml", false));
+    for (name, value) in ["FIRST", "SECOND"].into_iter().zip(ciphertexts(&file)) {
+        envelope::Envelope::parse(&value, name)
+            .unwrap()
+            .matches(std::slice::from_ref(&new_public))
+            .unwrap();
+    }
+    // The private generation remains enrolled, but no rewritten secret addresses it.
+    assert!(State::load(&paths).unwrap().keys[&old_id].secrets);
+    let out = cmd(dir)
+        .args(["s", "get", "FIRST", "-i", &old_id, "--json"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stdout).contains("no enrolled local key matches"));
 }
 
 #[test]

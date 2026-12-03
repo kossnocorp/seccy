@@ -71,7 +71,7 @@ use = ["ssh-auth", "ssh-sign"]
 A key cannot declare both `kind` and `provider`. Inline `kind` bypasses the root
 selector. Supported parameter overrides resolve key → named provider → implementation
 default; mode resolves key → named provider → root → prompt. Parameters include
-`auth`, `mode`, `verify`, `slot`, and `algorithm`, but only when supported by that kind.
+`auth`, `mode`, `verify`, `slot`, and `algo` (also spelled `algorithm`), when supported by that kind.
 Secure Enclave supports P-256 and prompt/notify modes, and rejects `auth` and `slot`.
 For prompt keys, `verify` accepts `biometry-any` (the default for every new key),
 `user-presence` (biometrics or system password), and `biometry-current-set`
@@ -100,6 +100,40 @@ does not change them. To change an existing key, set `verify` and run
 `seccy rebuild NAME`. Rebuild reads that key's registered source configuration and
 creates a new generation; an omitted `verify` uses `biometry-any`. Retired generations
 keep their original policy and ciphertext remains unchanged.
+
+### Secrets key algorithms
+
+```toml
+[keys.vault]
+kind = "secure-enclave"
+use = "secrets"
+algo = "ml-kem-768"
+```
+
+`p256` is the current and historical default on Secure Enclave, TPM and PIV.
+`ml-kem-768` and `ml-kem-1024` are secrets-only choices for
+[Secure Enclave](https://developer.apple.com/documentation/cryptokit/secureenclave).
+They require a macOS 26+ CryptoKit build and runtime; private operations require a
+compatible enclave. The normal prompt/notify and verification defaults apply.
+The Keychain stores CryptoKit’s device-bound key representation. Encryption needs
+only the public recipient. The wrapper derives an AES-256-GCM key from the
+encapsulated secret with HKDF-SHA256; decapsulation uses the enclave key.
+Any recipient can unlock a file, so retaining a classical recipient means the
+file as a whole does not have post-quantum confidentiality.
+
+Run `seccy providers algorithms` (or add `--json`) for device observations,
+operation types, and which algorithms Seccy actually implements. For example,
+[YubiKey 5 PIV](https://docs.yubico.com/hardware/yubikey/yk-tech-manual/yk5-apps-piv.html)
+supports P-384 as well as P-256, but only P-256 is selectable for PIV secrets today.
+Firmware and FIPS profile restrictions apply.
+
+The registry pins an algorithm per active and retired generation. Legacy records
+without an algorithm load as `p256`, regardless of the current config, and are
+backfilled on the next state save. Changing `algo` and running `seccy provision`
+offers to rotate each affected key separately. Answering `n` skips the key; `--yes` approves
+rotations noninteractively. No ciphertext is changed: the old generation keeps its
+decryption enrollment, and the replacement must be enrolled before re-encryption.
+Keep old keys until you have migrated and verified every file that needs them.
 
 ## Availability and inspection
 

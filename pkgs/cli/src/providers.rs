@@ -55,6 +55,9 @@ fn inventory(paths: &Paths, touchid: bool) -> Result<Vec<Provider>> {
 }
 
 pub(super) fn run(command: &ProviderCommand, _paths: &Paths, output: &Output) -> Result<()> {
+    if matches!(command, ProviderCommand::Algorithms(_)) {
+        return algorithms(output);
+    }
     #[cfg(target_os = "macos")]
     let mut rows = inventory(_paths, seccy_macos_ui::touch_id_available())?;
     #[cfg(not(target_os = "macos"))]
@@ -82,6 +85,88 @@ pub(super) fn run(command: &ProviderCommand, _paths: &Paths, output: &Output) ->
         .collect::<Vec<_>>()
         .join("\n");
     output.emit(json!({"ok":true,"providers":rows}), &text)
+}
+
+fn algorithms(output: &Output) -> Result<()> {
+    #[cfg(target_os = "macos")]
+    let (touchid, kem, piv) = (
+        seccy_macos_ui::touch_id_available(),
+        seccy_macos::kem_available(),
+        match seccy_macos::piv::connected() {
+            Ok(bindings) if !bindings.is_empty() => "eligible slot 9d found",
+            Ok(_) => "no eligible slot 9d found",
+            Err(_) => "could not inspect slot 9d",
+        },
+    );
+    #[cfg(not(target_os = "macos"))]
+    let (touchid, kem, piv) = (false, false, "requires macOS");
+    let mut rows = Vec::new();
+    let mut text = vec![
+        "Provider\tAlgorithm\tHardware operations\tSeccy support\tDevice / requirements".into(),
+    ];
+    let mut row = |provider: &str,
+                   algo: &str,
+                   operations: &str,
+                   implemented: &str,
+                   device: &str| {
+        rows.push(json!({"provider":provider,"algo":algo,"operations":operations,"seccy":implemented,"device":device}));
+        text.push(format!(
+            "{provider}\t{algo}\t{operations}\t{implemented}\t{device}"
+        ));
+    };
+    row(
+        "secure-enclave",
+        "p256",
+        "key agreement, signing",
+        "secrets, SSH",
+        if touchid {
+            "Touch ID available"
+        } else {
+            "Touch ID unavailable"
+        },
+    );
+    for k in seccy_core::kem::Kem::ALL {
+        row(
+            "secure-enclave",
+            k.name(),
+            "key encapsulation",
+            "secrets",
+            if kem {
+                "API and enclave available; verified at provisioning"
+            } else {
+                "requires macOS 26+, compatible build and Secure Enclave"
+            },
+        );
+    }
+    for algo in ["ml-dsa-65", "ml-dsa-87"] {
+        row(
+            "secure-enclave",
+            algo,
+            "signing",
+            "not implemented",
+            "requires compatible OS and Secure Enclave",
+        );
+    }
+    row("piv", "p256", "key agreement, signing", "secrets", piv);
+    for (algo, ops, req) in [
+        ("p384", "key agreement, signing", "YubiKey 5 PIV"),
+        ("rsa2048", "decryption, signing", "YubiKey 5 PIV"),
+        (
+            "rsa3072",
+            "decryption, signing",
+            "5.7+; subject to FIPS profile",
+        ),
+        (
+            "rsa4096",
+            "decryption, signing",
+            "5.7+; subject to FIPS profile",
+        ),
+        ("x25519", "key agreement", "5.7+; not FIPS-approved"),
+        ("ed25519", "signing", "5.7+; not FIPS-approved"),
+    ] {
+        row("piv", algo, ops, "not implemented", req);
+    }
+    output.emit(json!({"ok":true,"algorithms":rows}), &text.join("\n"))
 }
 
 #[cfg(all(test, target_os = "macos"))]

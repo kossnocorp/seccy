@@ -19,6 +19,7 @@ email = "work@example.com"
 [keys.secrets]
 use = "secrets"
 name = "Machine secrets"
+# algo = "ml-kem-768" # Secure Enclave on macOS 26+. Default: p256.
 
 # Opt in to the custom SwiftUI prompt (restart the agent after changing).
 [experimental]

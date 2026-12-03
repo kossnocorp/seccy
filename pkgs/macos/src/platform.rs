@@ -32,6 +32,9 @@ struct Envelope {
 }
 
 fn decode_envelope(value: &str, expected: &Identity) -> Result<Vec<u8>> {
+    if let Some(suite) = expected.kem() {
+        return crate::kem::decode(suite, value);
+    }
     ensure!(value.len() <= 128 * 1024, "ciphertext is too large");
     let encoded = value
         .strip_prefix(ENVELOPE_PREFIX)
@@ -63,6 +66,9 @@ fn decode_envelope(value: &str, expected: &Identity) -> Result<Vec<u8>> {
 impl SecureEnclave {
     pub fn remove(&self, name: &str) -> Result<()> {
         for mode in [Mode::Prompt, Mode::Notify] {
+            if let Some(suite) = crate::kem::storage_suite(name) {
+                crate::kem::remove(name, mode, suite)?;
+            }
             let result = ItemSearchOptions::new()
                 .key_class(KeyClass::private())
                 .label(&label(name, mode))
@@ -87,10 +93,10 @@ impl SecureEnclave {
             .search();
         let items = match result {
             Ok(items) => items,
-            Err(e) if e.code() == -25300 => return Ok(Vec::new()),
+            Err(e) if e.code() == -25300 => Vec::new(),
             Err(e) => return Err(e.into()),
         };
-        let mut names = Vec::new();
+        let mut names = crate::kem::names()?;
         for item in items {
             if let Some(attributes) = item.simplify_dict()
                 && let Some(label) = attributes.get("labl")
@@ -114,6 +120,12 @@ impl SecureEnclave {
     }
 
     pub fn crypto_check(&self, expected: &Identity) -> Result<()> {
+        if let Some(suite) = expected.kem() {
+            let key = crate::kem::lookup(&expected.storage_id, expected.mode, suite)?
+                .context("missing ML-KEM key")?;
+            ensure!(key.blob == expected.blob, "key binding changed");
+            return Ok(());
+        }
         use security_framework_sys::key::{
             SecKeyIsAlgorithmSupported, kSecKeyOperationTypeDecrypt, kSecKeyOperationTypeEncrypt,
         };
@@ -146,6 +158,9 @@ impl SecureEnclave {
     /// Public-key encryption requires no biometric authorization.
     pub fn encrypt(&self, expected: &Identity, plaintext: &[u8]) -> Result<String> {
         ensure!(plaintext.len() <= MAX_SECRET_BYTES, "secret exceeds 64 KiB");
+        if let Some(suite) = expected.kem() {
+            return crate::kem::wrap(suite, std::str::from_utf8(&expected.blob)?, plaintext);
+        }
         let key = lookup(&expected.storage_id, expected.mode)?.context("key no longer exists")?;
         ensure!(
             identity(&key, &expected.name, expected.mode)?.blob == expected.blob,
@@ -202,6 +217,9 @@ impl SecureEnclave {
                 .context("missing prompt authorization")
             },
             |expected, ciphertext, context| {
+                if let Some(suite) = expected.kem() {
+                    return crate::kem::open(expected, suite, ciphertext, context);
+                }
                 let key = lookup_with_context(
                     &expected.storage_id,
                     expected.mode,
@@ -235,7 +253,12 @@ impl SecureEnclave {
             );
             expected.managed_secret_description(name, caller)
         } else {
-            expected.decrypt_description("ECIES P-256/SHA-256/AES-GCM", caller)
+            expected.decrypt_description(
+                expected
+                    .kem()
+                    .map_or("ECIES P-256/SHA-256/AES-GCM", |k| k.name()),
+                caller,
+            )
         };
         let activity = caller.activity(
             &expected.name,
@@ -252,21 +275,24 @@ impl SecureEnclave {
             None,
             info.into_iter().cloned().collect(),
         )?;
-        let key = lookup_with_context(
-            &expected.storage_id,
-            expected.mode,
-            as_cf_context(context.as_ref()),
-        )?
-        .context("key no longer exists")?;
-        ensure!(
-            identity(&key, &expected.name, expected.mode)?.blob == expected.blob,
-            "key changed; restart agent"
-        );
-        tracing::info!(event = "decrypt_requested", key = %expected.name, fingerprint = %expected.fingerprint,
+        let plaintext = if let Some(suite) = expected.kem() {
+            crate::kem::open(expected, suite, &ciphertext, context.as_ref())?
+        } else {
+            let key = lookup_with_context(
+                &expected.storage_id,
+                expected.mode,
+                as_cf_context(context.as_ref()),
+            )?
+            .context("key no longer exists")?;
+            ensure!(
+                identity(&key, &expected.name, expected.mode)?.blob == expected.blob,
+                "key changed; restart agent"
+            );
+            tracing::info!(event = "decrypt_requested", key = %expected.name, fingerprint = %expected.fingerprint,
             caller_json = %serde_json::to_string(caller)?);
-        let plaintext = key
-            .decrypt_data(ENCRYPTION_ALGORITHM, &ciphertext)
-            .map_err(|e| private_operation_error(expected, "decryption", &e))?;
+            key.decrypt_data(ENCRYPTION_ALGORITHM, &ciphertext)
+                .map_err(|e| private_operation_error(expected, "decryption", &e))?
+        };
         ensure!(
             plaintext.len() <= MAX_SECRET_BYTES,
             "decrypted secret exceeds 64 KiB"
@@ -365,6 +391,10 @@ fn encrypt_envelope(public: &SecKey, expected: &Identity, plaintext: &[u8]) -> R
 
 /// Encrypt to a distributed public recipient without querying any local private key.
 pub fn wrap_secret_key(recipient: &str, file_key: &[u8]) -> Result<String> {
+    if let Some(suite) = seccy_core::kem::Kem::from_recipient(recipient) {
+        ensure!(file_key.len() == 32, "invalid payload key");
+        return crate::kem::wrap(suite, recipient, file_key);
+    }
     if recipient.starts_with(seccy_core::envelope::PIV_RECIPIENT) {
         return crate::piv::wrap(recipient, file_key);
     }
@@ -658,7 +688,10 @@ pub(crate) fn make_request(
             .map(|k| seccy_macos_ui::KeyInfo {
                 name: k.name.clone(),
                 fingerprint: k.fingerprint.clone(),
-                algorithm: k.public_key.split_whitespace().next().map(str::to_owned),
+                algorithm: k
+                    .kem()
+                    .map(|s| s.name().to_owned())
+                    .or_else(|| k.public_key.split_whitespace().next().map(str::to_owned)),
                 public_key_path: paths.as_ref().map(|p| p.public_key(&k.name)),
             })
             .collect(),
@@ -741,6 +774,20 @@ fn identity(key: &SecKey, name: &str, mode: Mode) -> Result<Identity> {
 }
 
 impl KeyStore for SecureEnclave {
+    fn check_creation_policy(&self, policy: &seccy_core::config::Resolved) -> Result<()> {
+        if policy
+            .algorithm
+            .as_deref()
+            .and_then(seccy_core::kem::Kem::parse)
+            .is_some()
+        {
+            ensure!(
+                crate::kem::available(),
+                "ML-KEM requires macOS 26+ and a compatible Secure Enclave"
+            );
+        }
+        Ok(())
+    }
     fn create_generation(&self, name: &str, mode: Mode) -> Result<Identity> {
         self.create_with_verification(name, mode, "biometry-any")
     }
@@ -750,6 +797,13 @@ impl KeyStore for SecureEnclave {
         name: &str,
         policy: &seccy_core::config::Resolved,
     ) -> Result<Identity> {
+        if let Some(suite) = policy
+            .algorithm
+            .as_deref()
+            .and_then(seccy_core::kem::Kem::parse)
+        {
+            return crate::kem::create(name, policy, suite);
+        }
         self.create_with_verification(
             name,
             policy.mode,
@@ -758,10 +812,21 @@ impl KeyStore for SecureEnclave {
     }
 
     fn provision(&self, name: &str, mode: Mode) -> Result<(Identity, bool)> {
+        if let Some(suite) = crate::kem::storage_suite(name) {
+            if let Some(identity) = crate::kem::lookup(name, mode, suite)? {
+                return Ok((identity, false));
+            }
+            ensure!(lookup(name, mode)?.is_some(), "missing ML-KEM generation");
+        }
         self.provision_with_verification(name, mode, "biometry-any")
     }
 
     fn identity(&self, name: &str, mode: Mode) -> Result<Option<Identity>> {
+        if let Some(suite) = crate::kem::storage_suite(name)
+            && let Some(identity) = crate::kem::lookup(name, mode, suite)?
+        {
+            return Ok(Some(identity));
+        }
         lookup(name, mode)?
             .map(|key| identity(&key, name, mode))
             .transpose()

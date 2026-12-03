@@ -54,6 +54,7 @@ impl Record {
             slot: None,
             algorithm: None,
         });
+        policy.algorithm.get_or_insert_with(|| "p256".into());
         if policy.kind == "secure-enclave" && policy.mode == Mode::Prompt {
             policy
                 .verify
@@ -85,7 +86,12 @@ impl State {
             }
             Err(e) => return Err(e.into()),
         };
-        let state: Self = toml::from_str(&text).context("invalid seccy state.toml")?;
+        let mut state: Self = toml::from_str(&text).context("invalid seccy state.toml")?;
+        // Pre-algorithm machine records (including retired ones) always used P-256.
+        // This is independent of live config; persist on the next locked save.
+        for record in state.keys.values_mut() {
+            record.policy = Some(record.pinned_policy());
+        }
         ensure!(
             state
                 .touchid
@@ -220,6 +226,11 @@ impl State {
         }
         let identity = store.identity(record.storage_id.as_deref().unwrap_or(name), record.mode)?;
         if let Some(identity) = &identity {
+            ensure!(
+                record.pinned_policy().algorithm.as_deref()
+                    == Some(identity.kem().map_or("p256", |k| k.name())),
+                "hardware key algorithm does not match pinned policy for {name}"
+            );
             ensure!(
                 record
                     .fingerprint

@@ -35,7 +35,7 @@
 
 - [x] Add [directory-aware shell wrappers](docs/secrets.md#directory-aware-command-wrappers) for managed secrets in Bash, Fish and Zsh. Global and project wrappers live alongside their secrets, resolve only in their declaring file, and support shell-local activation overrides.
 - [ ] Extend the initial macOS multi-recipient secrets envelope to other eligible hardware backends; consider actual age interoperability/plugin support separately from age-style semantics.
-- [ ] Add post-quantum recipient keys for macOS secrets using Secure Enclave ML-KEM-768 and ML-KEM-1024. Encapsulate a shared secret with the recipient’s public key and derive a wrapping key from it to protect the existing payload key. Perform decapsulation in the Secure Enclave when decrypting. Check algorithm support on the target Mac and reject unsupported selections without silently falling back to P-256.
+- [x] Add Secure Enclave ML-KEM-768 and ML-KEM-1024 secrets recipients, per-generation algorithm pinning and confirmed rotation. See [secrets key algorithms](docs/providers.md#secrets-key-algorithms).
 - [ ] Add portable hardware identities for macOS secrets, initially targeting direct PIV P-256 key agreement with on-device generation, PIN Always and Touch Always. FIDO-only devices are outside this first release.
 
 ### Portable-key bootstrap workflow

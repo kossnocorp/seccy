@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use zeroize::Zeroizing;
 
 pub const MAX_SECRET: usize = 64 * 1024;
-pub const MAX_ENVELOPE: usize = 160 * 1024;
+pub const MAX_ENVELOPE: usize = 256 * 1024;
 pub const MAX_RECIPIENTS: usize = 32;
 const PREFIX: &str = "seccy:secrets:v1:";
 const V2: &str = "seccy:secrets:v2:";
@@ -46,9 +46,19 @@ pub fn point(value: &str) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 pub fn fingerprint(value: &str) -> Result<String> {
+    if let Some(kem) = crate::kem::Kem::from_recipient(value) {
+        return Ok(kem
+            .identity("recipient", crate::Mode::Prompt, &kem.decode(value)?)?
+            .fingerprint);
+    }
     Ok(crate::Identity::new("recipient", crate::Mode::Prompt, &point(value)?)?.fingerprint)
 }
 pub fn from_identity(identity: &crate::Identity) -> Result<String> {
+    if let Some(kem) = identity.kem() {
+        let binding = std::str::from_utf8(&identity.blob)?;
+        kem.decode(binding)?;
+        return Ok(binding.into());
+    }
     // Compare the entire canonical SSH blob; never accept an arbitrary trailing point.
     let bytes = identity
         .blob
@@ -161,6 +171,14 @@ impl Envelope {
             "configured recipients do not match ciphertext; run secrets reencrypt to update recipients"
         );
         for recipient in recipients {
+            let stanza = &self.wrapped[&fingerprint(recipient)?];
+            ensure!(
+                crate::kem::Kem::ALL
+                    .into_iter()
+                    .all(|k| stanza.starts_with(k.wrapper())
+                        == recipient.starts_with(k.recipient_prefix())),
+                "ML-KEM wrapper does not match recipient"
+            );
             ensure!(
                 self.wrapped[&fingerprint(recipient)?].starts_with(PIV_WRAP)
                     == recipient.starts_with(PIV_RECIPIENT),
@@ -229,6 +247,43 @@ mod tests {
         let point = p256::SecretKey::from_slice(&[1; 32]).unwrap().public_key();
         use p256::elliptic_curve::sec1::ToEncodedPoint;
         recipient(point.to_encoded_point(false).as_bytes()).unwrap()
+    }
+    #[test]
+    fn mixed_recipients_pin_kem_suite_and_reject_substitution() {
+        use crate::kem::Kem;
+        let mut recipients = vec![public()];
+        let mut keys = BTreeMap::new();
+        for k in Kem::ALL {
+            let id = k
+                .identity("test", crate::Mode::Prompt, &vec![0; k.public_len()])
+                .unwrap();
+            let binding = from_identity(&id).unwrap();
+            assert_eq!(fingerprint(&binding).unwrap(), id.fingerprint);
+            assert_eq!(
+                crate::identity_from_public("test", crate::Mode::Prompt, &id.public_key)
+                    .unwrap()
+                    .key_id(),
+                id.key_id()
+            );
+            keys.insert(id.fingerprint, k);
+            recipients.push(binding);
+        }
+        let value = encrypt("TEST", b"data", &recipients, |r, _| {
+            Ok(Kem::from_recipient(r)
+                .map_or("legacy", |k| k.wrapper())
+                .into())
+        })
+        .unwrap();
+        let mut env = Envelope::parse(&value, "TEST").unwrap();
+        env.matches(&recipients).unwrap();
+        let (fp, _) = keys.iter().find(|(_, k)| **k == Kem::Ml768).unwrap();
+        env.wrapped.insert(fp.clone(), Kem::Ml1024.wrapper().into());
+        assert!(env.matches(&recipients).is_err());
+        assert!(
+            Kem::Ml768
+                .identity("test", crate::Mode::Prompt, &vec![255; 1184])
+                .is_err()
+        );
     }
     #[test]
     fn binds_name_recipient_stanzas_nonce_and_payload() {
