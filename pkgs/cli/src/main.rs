@@ -34,6 +34,7 @@ mod server;
 mod service;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod shell;
+mod wrappers;
 
 #[cfg(target_os = "linux")]
 #[path = "service_linux.rs"]
@@ -86,7 +87,10 @@ enum Commands {
     /// Execute a command with managed secrets (shortcut for secrets exec)
     #[usage(alias = "x")]
     Exec(secret_args::TopExec),
-    /// Print shell setup for PATH and SSH_AUTH_SOCK
+    /// Manage directory-aware command wrappers
+    #[usage(alias = "w")]
+    Wrappers(wrappers::Args),
+    /// Print shell setup for PATH, SSH_AUTH_SOCK and supported wrapper hooks
     Activate(ActivateArgs),
     /// Start a temporary Git/SSH shell with its own foreground agent
     Shell(ShellArgs),
@@ -483,7 +487,12 @@ fn run(mut app: App, output: &Output) -> Result<()> {
         });
     }
     if let Commands::Activate(args) = &app.command {
-        return activate::run(args.shell_type.as_deref(), output);
+        return activate::run(
+            args.shell_type.as_deref(),
+            app.config.as_deref(),
+            app.global_secrets.as_deref(),
+            output,
+        );
     }
     if let Commands::Shell(args) = &app.command {
         #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -504,6 +513,15 @@ fn run(mut app: App, output: &Output) -> Result<()> {
         .unwrap_or_else(|| paths.config.with_file_name("secrets.toml"));
     if let Some(config) = &app.config {
         paths.config = std::path::absolute(config)?;
+    }
+    if let Commands::Wrappers(args) = app.command {
+        #[cfg(target_os = "macos")]
+        return wrappers::run(args, &paths, &global_secrets, output);
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = args;
+            anyhow::bail!("managed secrets wrappers currently require macOS");
+        }
     }
     // An explicit or configured identity may need a native PIV prompt.
     #[cfg(target_os = "macos")]
@@ -553,7 +571,24 @@ fn run(mut app: App, output: &Output) -> Result<()> {
     }
     if let Commands::Secrets(args) = app.command {
         #[cfg(target_os = "macos")]
-        return secret_manager::run(args, &paths, &global_secrets, output);
+        {
+            let origin = matches!(args.command, secret_args::SecretsCommand::Exec(_))
+                .then(|| {
+                    args.scope.file.as_ref().map(|file| {
+                        format!(
+                            "exec from {} (profile {})",
+                            file.display(),
+                            args.scope.profile.as_deref().unwrap_or("default")
+                        )
+                    })
+                })
+                .flatten();
+            let result = secret_manager::run(args, &paths, &global_secrets, output);
+            return match origin {
+                Some(context) => result.map_err(|e| e.context(context)),
+                None => result,
+            };
+        }
         #[cfg(not(target_os = "macos"))]
         {
             let _ = args;
@@ -595,7 +630,7 @@ fn run(mut app: App, output: &Output) -> Result<()> {
     let command = match &app.command {
         Commands::Config(_) | Commands::Providers(_) => unreachable!(),
         Commands::Secrets(_) | Commands::Exec(_) => unreachable!(),
-        Commands::Activate(_) => unreachable!(),
+        Commands::Activate(_) | Commands::Wrappers(_) => unreachable!(),
         Commands::Shell(_) => unreachable!(),
         Commands::Init(_) => unreachable!(),
         Commands::Fnox(_) => unreachable!(),
@@ -651,7 +686,7 @@ fn run_platform(
     match app.command {
         Commands::Config(_) | Commands::Providers(_) => unreachable!(),
         Commands::Secrets(_) | Commands::Exec(_) => unreachable!(),
-        Commands::Activate(_) => unreachable!(),
+        Commands::Activate(_) | Commands::Wrappers(_) => unreachable!(),
         Commands::Shell(_) => unreachable!(),
         Commands::Init(_) => unreachable!(),
         Commands::Fnox(_) => unreachable!(),

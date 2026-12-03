@@ -206,6 +206,180 @@ fn set(dir: &Path, name: &str, bytes: &[u8]) {
     ok(c.wait_with_output().unwrap());
 }
 
+#[test]
+fn shell_wrappers_pin_the_source_and_keep_overrides_in_the_shell() {
+    use sha2::{Digest, Sha256};
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let public = initialize(home);
+    set(home, "PERSONAL", b"personal");
+    set(home, "WORK", b"work");
+    let root = home.join("seccy.toml");
+    let doc: toml::Value = toml::from_str(&fs::read_to_string(&root).unwrap()).unwrap();
+    let personal = doc["secrets"]["PERSONAL"]["value"].as_str().unwrap();
+    let work = doc["secrets"]["WORK"]["value"].as_str().unwrap();
+    let spec = |source: &str, secret: &str| {
+        format!(
+            r#"[recipients]
+mac = "{public}"
+[profiles.shared.secrets.{source}]
+value = "{secret}"
+[profiles.shared.bundles.selected]
+secrets = ["{source}:TOKEN"]
+[wrappers.demo]
+command = "/bin/sh"
+args = ["-c", 'printf "%s|%s\n" "$TOKEN" "$1"', "demo"]
+bundles = "selected"
+profile = "shared"
+"#
+        )
+    };
+    let global = home.join("config/seccy/secrets.toml");
+    fs::create_dir_all(global.parent().unwrap()).unwrap();
+    fs::write(global, spec("PERSONAL", personal)).unwrap();
+    fs::remove_file(root).unwrap();
+    let project = home.join("project");
+    fs::create_dir(&project).unwrap();
+    fs::write(project.join("seccy.local.toml"), spec("WORK", work)).unwrap();
+    for shell in ["bash", "zsh", "fish"] {
+        if Command::new(shell).arg("--version").output().is_err() {
+            continue;
+        }
+        let init = if shell == "fish" {
+            "seccy activate fish | source"
+        } else if shell == "bash" {
+            r#"eval "$(seccy activate bash)""#
+        } else {
+            r#"eval "$(seccy activate zsh)""#
+        };
+        let script = format!(
+            r#"{init}
+demo "a b"
+cd project && demo --help
+seccy w activate demo:pinned
+cd ..
+pinned "a b"
+seccy w deactivate demo
+cd project
+command seccy w active
+seccy w active
+seccy w reset
+demo '$(literal)'
+"#
+        );
+        let out = Command::new(shell)
+            .args(["-c", &script])
+            .current_dir(home)
+            .env("HOME", home)
+            .env("XDG_CONFIG_HOME", home.join("config"))
+            .env("XDG_STATE_HOME", home.join("state"))
+            .env_remove("SECCY_IDENTITY")
+            .env(
+                "PATH",
+                format!(
+                    "{}:{}",
+                    Path::new(env!("CARGO_BIN_EXE_seccy"))
+                        .parent()
+                        .unwrap()
+                        .display(),
+                    std::env::var("PATH").unwrap()
+                ),
+            )
+            .env("PERSONAL", "personal")
+            .env("WORK", "work")
+            .env(
+                "__SECCY_PERSONAL__",
+                format!("sha256:{:x}", Sha256::digest(personal.as_bytes())),
+            )
+            .env(
+                "__SECCY_WORK__",
+                format!("sha256:{:x}", Sha256::digest(work.as_bytes())),
+            )
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{shell}: {out:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            "personal|a b\nwork|--help\nwork|a b\ndemo\npinned\nwork|$(literal)\n",
+            "{shell}: {out:?}"
+        );
+    }
+}
+
+#[test]
+fn manual_wrappers_add_and_run_in_the_exact_declaring_file() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::write(
+        dir.join("seccy.toml"),
+        "[profiles.work.bundles.deploy]\nsecrets=['PARENT_ONLY']\n",
+    )
+    .unwrap();
+    let file = dir.join("seccy.local.toml");
+    fs::write(&file, "# retain this comment\n[profiles.work]\n").unwrap();
+    let args = [
+        "wrappers",
+        "add",
+        "deploy-cli",
+        "--cmd",
+        "true",
+        "--arg=--flags",
+        "--profile",
+        "work",
+        "--secrets",
+        "A:B",
+        "--secrets",
+        "C",
+        "--bundles",
+        "deploy",
+        "--no-auto",
+        "--json",
+    ];
+    ok(cmd(dir).args(args).output().unwrap());
+    let saved = fs::read_to_string(&file).unwrap();
+    assert!(saved.starts_with("# retain this comment"));
+    let doc: toml::Value = toml::from_str(&saved).unwrap();
+    assert_eq!(
+        doc["wrappers"]["deploy-cli"]["secrets"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert!(!cmd(dir).args(args).output().unwrap().status.success());
+    assert_eq!(fs::read_to_string(&file).unwrap(), saved);
+    let list = ok(cmd(dir).args(["w", "list", "--json"]).output().unwrap());
+    assert_eq!(list["wrappers"][0]["status"], "manual-only");
+    let pin = cmd(dir)
+        .args(["w", "activate", "deploy-cli:go"])
+        .output()
+        .unwrap();
+    assert!(pin.status.success(), "{pin:?}");
+    let state = std::str::from_utf8(&pin.stdout)
+        .unwrap()
+        .trim()
+        .strip_prefix("_seccy_apply ")
+        .unwrap();
+    let run = || {
+        cmd(dir)
+            .args(["w", "run", "go", "--"])
+            .env("SECCY_WRAPPER_STATE", state)
+            .output()
+            .unwrap()
+    };
+    let missing = run();
+    assert!(!missing.status.success());
+    let error = String::from_utf8_lossy(&missing.stderr);
+    assert!(
+        error.contains("unknown bundle deploy") && error.contains("seccy.local.toml"),
+        "{error}"
+    );
+    fs::remove_file(file).unwrap();
+    let missing = run();
+    assert!(!missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("missing wrapper source"));
+}
+
 /// Interactive: tests a disposable secret and an existing slot only. No token
 /// write or provisioning. Real user must enter the PIN and touch twice.
 #[test]

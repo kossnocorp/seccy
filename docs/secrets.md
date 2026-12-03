@@ -207,6 +207,59 @@ secrets = ["CF_TOKEN:CLOUDFLARE_API_TOKEN", "CF_ID:CLOUDFLARE_ACCOUNT_ID"]
 also work). Bundles and positional bindings can be combined. Identical bindings
 are deduplicated; conflicting sources for the same destination are rejected.
 
+## Directory-aware command wrappers
+
+On macOS, load `eval "$(seccy activate bash)"` or `eval "$(seccy activate zsh)"`
+in your shell startup file. In Fish use `seccy activate fish | source`.
+Declare global wrappers in **`secrets.toml`**, or project wrappers in `seccy.toml`.
+For example, with `read-only` and `write` profiles in that same file:
+
+```toml
+[wrappers.gh]
+profile = "read-only"
+secrets = "GH_READ_TOKEN:GH_TOKEN"
+
+[wrappers.gh-write]
+command = "gh"
+args = ["pr"] # gh-write list -> gh pr list
+profile = "write"
+bundles = "github-write"
+auto = false
+```
+
+`command` defaults to the wrapper name; `args` are literal arguments placed
+before yours. `secrets` and `bundles` each accept one string or a list; choose
+at least one binding or bundle. They use the same binding syntax and child
+environment as `seccy exec`. Navigation does not decrypt anything.
+
+Shell startup and directory changes discover wrappers from global to local,
+then from the filesystem root toward the current directory. Each `.local.toml`
+is considered after its base. Different names coexist; a closer definition
+replaces the entire wrapper, even if it specifies `auto = false`. **Every
+wrapper resolves its profile, bundles, secrets and public recipients from
+its own file only**, as if invoked with `seccy exec -s /absolute/source.toml`.
+An overlay cannot borrow secrets from its base. The default profile is `default`.
+
+```sh
+seccy w list                         # name, status, target command and source
+seccy w add gh-read --cmd gh --profile read-only --secrets GH_READ_TOKEN:GH_TOKEN
+seccy w activate gh-write            # expose gh-write
+seccy w activate gh-write:gh         # expose it as gh instead of the automatic gh
+seccy w deactivate gh                # suppress gh's wrapper, including after cd
+seccy w reset                        # restore this directory's automatic wrappers
+```
+
+`w` is short for `wrappers`. `add` writes to the closest project secrets file
+(or creates `./seccy.toml`); use `--file PATH` for an exact target or `-g` for
+global secrets. Repeat `--secrets`, `--bundles`, or `--arg`; `--no-auto`
+creates a manual-only wrapper. Existing declarations are never overwritten.
+
+Manual activations pin the declaring file and wrapper name until deactivated
+or reset. If that definition disappears, invocation fails. Pins and suppressions
+are shell-local: a new shell discovers its own automatic wrappers. The hook
+applies session changes for you; `list` and `add` do not need `eval`.
+Existing shell functions, aliases and builtins take precedence over wrappers.
+
 ## Sharing, rotation and recovery
 
 ```sh

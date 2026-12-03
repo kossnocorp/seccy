@@ -5,7 +5,12 @@ use std::{env, path::Path};
 
 use crate::output::Output;
 
-pub fn run(shell: Option<&str>, output: &Output) -> Result<()> {
+pub fn run(
+    shell: Option<&str>,
+    config: Option<&Path>,
+    global: Option<&Path>,
+    output: &Output,
+) -> Result<()> {
     let detected = env::var("SHELL").ok();
     let shell = shell
         .or_else(|| {
@@ -32,7 +37,31 @@ pub fn run(shell: Option<&str>, output: &Output) -> Result<()> {
     };
     let socket = Paths::from_env()?.runtime.join("agent.sock");
     let socket = socket.to_str().context("Socket path must be UTF-8")?;
-    let script = render(shell, &bin, socket)?;
+    let mut script = render(shell, &bin, socket)?;
+    if cfg!(target_os = "macos") && matches!(shell, "bash" | "zsh" | "fish") {
+        let quote = |p: &Path| -> Result<String> {
+            let s = p.to_str().context("wrapper hook requires UTF-8 paths")?;
+            Ok(if shell == "fish" {
+                format!("'{}'", s.replace('\\', "\\\\").replace('\'', "\\'"))
+            } else {
+                format!("'{}'", s.replace('\'', "'\\''"))
+            })
+        };
+        let mut words = vec![quote(&env::current_exe()?)?];
+        for (flag, path) in [("--config", config), ("--global-secrets", global)] {
+            if let Some(path) = path {
+                words.extend([flag.to_owned(), quote(&std::path::absolute(path)?)?]);
+            }
+        }
+        let cli = words.join(" ");
+        if shell == "fish" {
+            script.push_str(&format!("function _seccy_w\n set -lx SECCY_WRAPPER_STATE \"$_seccy_state\"\n command {cli} w $argv\nend\n"));
+            script.push_str(include_str!("wrappers.fish"));
+        } else {
+            script.push_str(&format!("_seccy_w() {{ SECCY_WRAPPER_STATE=\"${{_seccy_state-}}\" command {cli} w \"$@\"; }}\n"));
+            script.push_str(include_str!("wrappers.sh"));
+        }
+    }
     output.emit(json!({"ok": true, "script": script}), &script)
 }
 

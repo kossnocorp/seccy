@@ -33,7 +33,7 @@
 
 ## Secrets
 
-- [ ] Add shell integration for command wrappers declared globally in `config.toml` or per project in `seccy.toml`. For example, if `project/seccy.toml` maps `gh` to `GH_TOKEN`, then after `cd ./project`, `gh pr list` should run `seccy s exec GH_TOKEN -- gh pr list`. Apply the existing configuration precedence for the current directory on shell startup and after each directory change; when leaving a project, restore the enclosing wrapper or the unwrapped command.
+- [x] Add [directory-aware shell wrappers](docs/secrets.md#directory-aware-command-wrappers) for managed secrets in Bash, Fish and Zsh. Global and project wrappers live alongside their secrets, resolve only in their declaring file, and support shell-local activation overrides.
 - [ ] Extend the initial macOS multi-recipient secrets envelope to other eligible hardware backends; consider actual age interoperability/plugin support separately from age-style semantics.
 - [ ] Add post-quantum recipient keys for macOS secrets using Secure Enclave ML-KEM-768 and ML-KEM-1024. Encapsulate a shared secret with the recipient’s public key and derive a wrapping key from it to protect the existing payload key. Perform decapsulation in the Secure Enclave when decrypting. Check algorithm support on the target Mac and reject unsupported selections without silently falling back to P-256.
 - [ ] Add portable hardware identities for macOS secrets, initially targeting direct PIV P-256 key agreement with on-device generation, PIN Always and Touch Always. FIDO-only devices are outside this first release.

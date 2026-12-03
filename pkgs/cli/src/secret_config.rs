@@ -63,6 +63,8 @@ struct Profile {
 #[serde(deny_unknown_fields)]
 struct Data {
     #[serde(default)]
+    wrappers: BTreeMap<String, crate::wrappers::Wrapper>,
+    #[serde(default)]
     recipients: BTreeMap<String, String>,
     #[serde(default)]
     secrets: BTreeMap<String, StoredSecret>,
@@ -182,6 +184,17 @@ pub fn detected_files(global: &Path, cwd: &Path) -> Result<Vec<PathBuf>> {
             Err(e) => Some(Err(e.into())),
         })
         .collect()
+}
+
+pub fn wrappers(path: &Path) -> Result<BTreeMap<String, crate::wrappers::Wrapper>> {
+    let text = read(path)?.with_context(|| format!("missing wrapper source {}", path.display()))?;
+    let data: Data = toml::from_str(&text)
+        .map_err(|_| anyhow::anyhow!("invalid secrets configuration: {}", path.display()))?;
+    for (name, spec) in &data.wrappers {
+        spec.validate(name)
+            .with_context(|| format!("wrapper {name} in {}", path.display()))?;
+    }
+    Ok(data.wrappers)
 }
 
 /// Public names only, for the file picker. Do not display parser diagnostics or values.
@@ -554,7 +567,7 @@ fn set_names(table: &mut dyn TableLike, names: &[String]) {
 
 /// Explicitly create section headers: indexing a missing nested item in
 /// toml_edit would instead create one ever-growing inline table.
-fn section<'a>(doc: &'a mut DocumentMut, name: &str) -> &'a mut dyn TableLike {
+pub(crate) fn section<'a>(doc: &'a mut DocumentMut, name: &str) -> &'a mut dyn TableLike {
     if !doc.contains_key(name) {
         let mut table = Table::new();
         if doc.is_empty()

@@ -18,7 +18,8 @@ For setup instructions, see https://seccy.fyi/install.
 Add `eval "$(seccy activate zsh)"` to your Zsh startup file, or
 `eval "$(seccy activate bash)"` for Bash. `seccy activate [SHELL_TYPE]` prints
 PATH and SSH_AUTH_SOCK setup for bash, elvish, fish, nu, xonsh, zsh, pwsh, or
-powershell; when omitted, the shell is detected from `SHELL`.
+powershell; when omitted, the shell is detected from `SHELL`. On macOS, Bash,
+Zsh and Fish also activate [directory-aware secrets wrappers](docs/secrets.md#directory-aware-command-wrappers).
 
 Prebuilt releases support macOS Apple Silicon and Linux x86_64/ARM64. Intel
 macOS requires building and packaging from source.
