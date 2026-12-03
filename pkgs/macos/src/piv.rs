@@ -15,13 +15,15 @@ use seccy_core::{
 };
 use yubikey::{
     PinPolicy, TouchPolicy, YubiKey,
-    piv::{self, AlgorithmId, ManagementAlgorithmId, Origin, SlotId},
+    piv::{self, AlgorithmId, Origin, SlotAlgorithmId, SlotId},
 };
 use zeroize::Zeroizing;
 
 const SLOT: SlotId = SlotId::KeyManagement;
 const ALG: AlgorithmId = AlgorithmId::EccP256;
 use envelope::PIV_WRAP as WRAP;
+mod setup;
+pub use setup::{SetupCard, setup_cards};
 
 fn public(card: &mut YubiKey) -> Result<String> {
     let metadata = piv::metadata(card, SLOT).context("cannot read PIV slot 9d metadata")?;
@@ -32,7 +34,7 @@ fn binding_from_metadata(metadata: piv::SlotMetadata) -> Result<String> {
     ensure!(
         matches!(
             metadata.algorithm,
-            ManagementAlgorithmId::Asymmetric(AlgorithmId::EccP256)
+            SlotAlgorithmId::Asymmetric(AlgorithmId::EccP256)
         ) && metadata.origin == Some(Origin::Generated)
             && metadata.policy == Some((PinPolicy::Always, TouchPolicy::Always)),
         "slot 9d requires on-device P-256 generation, PIN Always and Touch Always"
@@ -88,7 +90,7 @@ pub fn probe_bindings() -> Result<Vec<String>> {
                 let slot = piv::metadata(&mut card, SLOT).context("cannot probe PIV slot 9d")?;
                 if matches!(
                     slot.algorithm,
-                    ManagementAlgorithmId::Asymmetric(AlgorithmId::EccP256)
+                    SlotAlgorithmId::Asymmetric(AlgorithmId::EccP256)
                 ) {
                     let key = slot.public.context("missing PIV public key during probe")?;
                     let binding = format!(
@@ -266,14 +268,18 @@ mod tests {
     use super::*;
     #[test]
     fn never_attach_imported_or_cached_policy_slots() {
-        use p256::pkcs8::{EncodePublicKey, spki::SubjectPublicKeyInfoOwned};
+        use p256::pkcs8::EncodePublicKey;
         let point = p256::SecretKey::random(&mut OsRng).public_key();
         let fresh = || piv::SlotMetadata {
-            algorithm: ManagementAlgorithmId::Asymmetric(ALG),
+            algorithm: SlotAlgorithmId::Asymmetric(ALG),
             origin: Some(Origin::Generated),
             policy: Some((PinPolicy::Always, TouchPolicy::Always)),
             public: Some(
-                SubjectPublicKeyInfoOwned::try_from(point.to_public_key_der().unwrap().as_bytes())
+                point
+                    .to_public_key_der()
+                    .unwrap()
+                    .as_bytes()
+                    .try_into()
                     .unwrap(),
             ),
             default: None,

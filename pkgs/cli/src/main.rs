@@ -141,16 +141,16 @@ struct ProviderArgs {
 enum ProviderCommand {
     /// List configured provider identities and their provisioning status
     List(Empty),
-    /// Attach pending PIV identities (or just NAME)
+    /// Set up pending PIV identities (or just NAME)
     Provision(ProvisionArgs),
-    /// Register an existing hardware identity in key config
+    /// Set up a hardware identity and record its public binding
     Add(AddProviderArgs),
 }
 
 #[derive(Args)]
 struct AddProviderArgs {
     name: String,
-    /// Bind an existing macOS PIV secrets key (slot 9d)
+    /// Attach or generate a macOS PIV secrets key (slot 9d)
     #[usage(long)]
     piv: bool,
 }

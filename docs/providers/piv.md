@@ -7,10 +7,18 @@ the YubiKey slot metadata command (firmware 5.3 or compatible). Other slots,
 imported keys, cached touch, and biometric/PIN fallback profiles are not
 accepted. Physical-device validation is pending.
 
-## Attach an already enrolled token
+## Set up a token
 
 On your trusted enrollment Mac, insert the token and run `seccy providers add
-yubikey1 --piv`. This records its public binding in `[keys.yubikey1]` in
+yubikey1 --piv`. Seccy identifies the token and asks before attaching an
+existing eligible key. If slot `9d` is empty, it asks before generating a
+P-256 key on the token with PIN Always and Touch Always. Both prompts default
+to **No**. An incompatible or unreadable slot is never overwritten.
+Generation authenticates with the PIV management credential: the factory key
+if reported as default, otherwise the configured management key or, for a
+PIN-protected management key, the token PIN.
+
+After verifying the slot, Seccy records its public binding in `[keys.yubikey1]` in
 `$XDG_CONFIG_HOME/seccy/config.toml` (default `~/.config/seccy/config.toml`;
 `-c PATH` selects another key config). Then `seccy s enroll yubikey1` grants
 that configured identity access as a project recipient. Repeat with `yubikey2`
@@ -25,9 +33,9 @@ verify = "pin-touch"
 ```
 
 `seccy providers list` now reports `yubikey1` as `not_provisioned`. Insert the
-token and run `seccy providers provision yubikey1` to record its existing slot
-9d public binding. Omit the name to provision all pending providers. Provisioning
-keeps existing bindings and does not overwrite or generate any PIV slot.
+token and run `seccy providers provision yubikey1` for the same confirmed
+attachment or generation flow. Omit the name to provision all pending providers.
+Provisioning keeps existing bindings.
 For explicit binding inspection or a separate bootstrap config, run:
 
 ```sh
@@ -35,10 +43,8 @@ seccy s piv-recipients
 ```
 
 The command prints public bindings for eligible attached keys. It neither asks
-for a PIN nor writes a slot. If you need a new key, use your token's management
-tool to **generate** one with the above policies in an **empty** slot `9d`.
-Inspect the slot first: generating over an existing key can destroy access.
-Seccy does not manage the card's management key, PIN, or PUK.
+for a PIN nor writes a slot. Seccy does not change the card's management key,
+PIN, or PUK.
 
 Copy the chosen `seccy-piv-9d-v1:…` binding into a trusted, unencrypted key
 config in the repository:

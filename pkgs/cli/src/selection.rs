@@ -51,6 +51,52 @@ fn byte(file: &mut File) -> Result<u8> {
     Ok(b[0])
 }
 
+pub fn confirm(question: &str, output: &crate::Output) -> Result<()> {
+    use std::io::{BufRead, BufReader};
+    ensure!(
+        !output.structured(),
+        "PIV setup requires interactive confirmation; run without structured output"
+    );
+    let mut tty = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/tty")
+        .context("PIV setup requires a controlling terminal")?;
+    write!(tty, "{question} [y/N] ")?;
+    tty.flush()?;
+    let mut line = String::new();
+    BufReader::new(tty).read_line(&mut line)?;
+    ensure!(
+        matches!(line.trim().to_ascii_lowercase().as_str(), "y" | "yes"),
+        "PIV setup cancelled"
+    );
+    Ok(())
+}
+
+pub fn setup_secret(prompt: &str) -> Result<zeroize::Zeroizing<Vec<u8>>> {
+    use std::ffi::{CStr, CString, c_char};
+    unsafe extern "C" {
+        fn readpassphrase(
+            prompt: *const c_char,
+            buf: *mut c_char,
+            len: usize,
+            flags: i32,
+        ) -> *mut c_char;
+    }
+    let prompt = CString::new(prompt)?;
+    let mut buf = zeroize::Zeroizing::new(vec![0u8; 256]);
+    // macOS readpassphrase restores echo on signals/errors. RPP_REQUIRE_TTY
+    // never consumes piped input. Allow ample room to detect oversized keys.
+    ensure!(
+        !unsafe { readpassphrase(prompt.as_ptr(), buf.as_mut_ptr().cast(), buf.len(), 2) }
+            .is_null(),
+        "credential entry cancelled"
+    );
+    let len = CStr::from_bytes_until_nul(&buf)?.to_bytes().len();
+    buf.truncate(len);
+    Ok(buf)
+}
+
 pub fn choose(items: &[String], label: &str, output: &crate::Output) -> Result<usize> {
     Ok(pick(items, label, output, false)?[0])
 }

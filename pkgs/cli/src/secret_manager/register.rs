@@ -20,44 +20,6 @@ pub(crate) fn attach_piv(
         seccy_core::config::valid_handle(name) && name != "touchid",
         "invalid or reserved PIV identity name"
     );
-    let config = seccy_core::Config::load(&paths.config)?;
-    let cards = loop {
-        let mut cards = seccy_macos::piv::connected()?;
-        cards.retain(|b| {
-            !config
-                .keys
-                .iter()
-                .any(|(n, k)| n != name && k.bind.as_ref() == Some(b))
-        });
-        if !cards.is_empty() {
-            break cards;
-        }
-        if pending_only {
-            super::enroll::insert_key(name, output)?;
-        } else {
-            anyhow::bail!(
-                "insert an eligible PIV key for {name} that is not already bound to another identity"
-            );
-        }
-    };
-    let labels = cards
-        .iter()
-        .map(|b| envelope::fingerprint(b))
-        .collect::<Result<Vec<_>>>()?;
-    let i = if cards.len() == 1 {
-        0
-    } else {
-        crate::selection::choose(
-            &labels,
-            &format!("PIV key for {name} (or connect only the intended key)"),
-            output,
-        )?
-    };
-    let binding = &cards[i];
-    ensure!(
-        cards.iter().filter(|b| *b == binding).count() == 1,
-        "multiple readers match this binding; connect only the intended key"
-    );
     let path = &paths.config;
     let parent = path.parent().context("invalid config path")?;
     crate::secret_config::config_dir(parent)?;
@@ -67,11 +29,72 @@ pub(crate) fn attach_piv(
         !State::load(paths)?.keys.contains_key(name),
         "name already belongs to a registered machine key"
     );
+    let config = seccy_core::Config::load(path)?;
+    let existing = if config.keys.contains_key(name) {
+        let policy = config.resolve(name)?;
+        ensure!(
+            policy.kind == "piv",
+            "key {name} is configured with a different provider"
+        );
+        config.configured_piv_binding(name, &policy)?
+    } else {
+        ensure!(!pending_only, "provider {name} is no longer configured");
+        None
+    };
+    let mut cards = loop {
+        let mut cards = seccy_macos::piv::setup_cards()?;
+        let mut excluded = vec![];
+        cards.retain(|card| {
+            if let Some(b) = card.binding()
+                && let Some((owner, _)) = config
+                    .keys
+                    .iter()
+                    .find(|(n, k)| n.as_str() != name && k.bind.as_deref() == Some(b))
+            {
+                excluded.push(format!("{} already bound as {owner}", card.label()));
+                return false;
+            }
+            existing.is_none() || existing == card.binding()
+        });
+        if !cards.is_empty() {
+            break cards;
+        }
+        if !pending_only {
+            ensure!(excluded.is_empty(), "{}", excluded.join("; "));
+            anyhow::bail!("no matching PIV token for {name}; insert the intended YubiKey");
+        }
+        super::enroll::insert_key(name, output)?;
+    };
+    let labels = cards
+        .iter()
+        .map(|card| -> Result<_> {
+            let slot = match card.binding() {
+                Some(b) => envelope::fingerprint(b)?,
+                None => "empty".into(),
+            };
+            Ok(format!("{} (slot 9d: {slot})", card.label()))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let i = if cards.len() == 1 {
+        0
+    } else {
+        crate::selection::choose(&labels, &format!("PIV key for {name}"), output)?
+    };
+    let card = cards.swap_remove(i);
     ensure!(
-        !pending_only || seccy_core::Config::load(path)?.keys.contains_key(name),
-        "provider {name} is no longer configured"
+        !cards.iter().any(|other| other.label() == card.label()
+            || (card.binding().is_some() && card.binding() == other.binding())),
+        "ambiguous PIV token; connect only the intended key"
     );
-    Ok((write_binding(path, name, binding)?, binding.clone()))
+    drop(cards);
+    let action = if card.binding().is_some() {
+        "Attach existing key"
+    } else {
+        "Generate and attach a P-256 key (PIN Always, Touch Always)"
+    };
+    crate::selection::confirm(&format!("{action} on {} for {name}?", labels[i]), output)?;
+    let binding = card.finish(crate::selection::setup_secret)?;
+    Ok((write_binding(path, name, &binding)?, binding))
 }
 
 fn write_binding(path: &Path, name: &str, binding: &str) -> Result<bool> {
