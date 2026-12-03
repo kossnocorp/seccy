@@ -141,7 +141,7 @@ struct ProviderArgs {
 enum ProviderCommand {
     /// List configured provider identities and their provisioning status
     List(Empty),
-    /// Provision pending configured identities (or just NAME)
+    /// Attach pending PIV identities (or just NAME)
     Provision(ProvisionArgs),
     /// Register an existing hardware identity in key config
     Add(AddProviderArgs),

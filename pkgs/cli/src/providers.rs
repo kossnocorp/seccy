@@ -1,169 +1,78 @@
-//! Provider identities in the selected configuration, not the backend roadmap.
-use super::{Config, Output, ProviderCommand, inventory, platform, server};
-use anyhow::{Context, Result, ensure};
-use seccy_core::{
-    Mode,
-    config::{KeyConfig, Many, Use},
-    state::State,
-    storage::Paths,
-};
+//! Managed-secrets providers, separate from the machine key inventory.
+use super::{Output, ProviderCommand};
+use anyhow::{Result, ensure};
+use seccy_core::storage::Paths;
 use serde::Serialize;
 use serde_json::json;
 
 #[derive(Serialize)]
 struct Provider {
     name: String,
-    kind: String,
+    kind: &'static str,
     status: &'static str,
     fingerprint: Option<String>,
 }
 
-fn names(config: &Config, state: &State) -> Result<Vec<String>> {
-    let mut names = Vec::new();
+#[cfg(target_os = "macos")]
+fn inventory(paths: &Paths, touchid: bool) -> Result<Vec<Provider>> {
+    let config = super::Config::load(&paths.config)?;
+    let state = seccy_core::state::State::load(paths)?;
+    let mut rows = Vec::new();
+    if touchid {
+        rows.push(Provider {
+            name: "touchid".into(),
+            kind: "secure-enclave",
+            status: "available",
+            fingerprint: None,
+        });
+    }
     for name in config.keys.keys() {
         let policy = config.resolve(name)?;
-        if policy.kind == seccy_core::config::platform_kind()
-            || (cfg!(target_os = "macos") && policy.kind == "piv")
-        {
-            names.push(name.clone());
+        if policy.kind != "piv" {
+            continue;
         }
-    }
-    #[cfg(target_os = "macos")]
-    if !config.keys.contains_key("touchid")
-        && (state.touchid.is_some()
-            || state.keys.contains_key("touchid")
-            || seccy_macos_ui::touch_id_available())
-    {
-        names.push("touchid".into());
-    }
-    #[cfg(not(target_os = "macos"))]
-    let _ = state;
-    names.sort();
-    Ok(names)
-}
-
-fn machine_name<'a>(name: &'a str, state: &'a State) -> &'a str {
-    if name == "touchid" && cfg!(target_os = "macos") {
-        state.touchid.as_deref().unwrap_or(name)
-    } else {
-        name
-    }
-}
-
-fn inspect(config: &Config, state: &State, name: &str) -> Result<Provider> {
-    let actual = machine_name(name, state);
-    let policy = config
-        .keys
-        .get(actual)
-        .map(|_| config.resolve(actual))
-        .transpose()?;
-    let kind = policy
-        .as_ref()
-        .map(|p| p.kind.as_str())
-        .unwrap_or("secure-enclave");
-    let fingerprint = if let Some(policy) = policy.as_ref().filter(|p| p.kind == "piv") {
         ensure!(
-            !state.keys.contains_key(name),
-            "PIV identity {name} conflicts with a registered machine key"
+            name != "touchid" && !state.keys.contains_key(name),
+            "PIV identity {name} conflicts with a machine identity"
         );
-        config
-            .configured_piv_binding(name, policy)?
+        let fingerprint = config
+            .configured_piv_binding(name, &policy)?
             .map(seccy_core::envelope::fingerprint)
-            .transpose()?
-    } else {
-        if let Some(record) = state.keys.get(actual) {
-            ensure!(!record.retired, "{actual} is a retired key generation");
-            if let Some(policy) = policy.as_ref() {
-                ensure!(
-                    policy.matches_existing(&record.pinned_policy()),
-                    "migration_required: {actual} has a different pinned policy"
-                );
-            }
-        }
-        state
-            .identity(&platform::Store, actual)?
-            .map(|id| id.fingerprint)
-    };
-    Ok(Provider {
-        name: name.into(),
-        kind: kind.into(),
-        status: if fingerprint.is_some() {
-            "provisioned"
-        } else {
-            "not_provisioned"
-        },
-        fingerprint,
-    })
+            .transpose()?;
+        rows.push(Provider {
+            name: name.clone(),
+            kind: "piv",
+            status: if fingerprint.is_some() {
+                "provisioned"
+            } else {
+                "not_provisioned"
+            },
+            fingerprint,
+        });
+    }
+    rows.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(rows)
 }
 
-pub(super) fn run(command: &ProviderCommand, paths: &Paths, output: &Output) -> Result<()> {
-    let config = Config::load(&paths.config)?;
-    let state = State::load(paths)?;
-    let mut targets = names(&config, &state)?;
-    let provisioning = matches!(command, ProviderCommand::Provision(_));
-    if let ProviderCommand::Provision(args) = command
-        && let Some(name) = &args.name
-    {
-        ensure!(
-            targets.contains(name),
-            "unknown or unavailable configured provider {name}"
-        );
-        targets = vec![name.clone()];
-    }
-    let mut rows = Vec::new();
-    for name in targets {
-        let mut row = inspect(&config, &state, &name)?;
-        if provisioning && row.status == "not_provisioned" {
-            if row.kind == "piv" {
-                #[cfg(target_os = "macos")]
-                super::secret_manager::attach_piv(&name, paths, output, true)?;
-            } else {
-                server::private_dir(&paths.state)?;
-                let _lock = server::lock(&paths.state.join("state.lock"))?;
-                let mut current = State::load(paths)?;
-                let mut scoped = Config::load(&paths.config)?;
-                let actual = machine_name(&name, &current).to_owned();
-                if name == "touchid" && cfg!(target_os = "macos") {
-                    if !scoped.keys.contains_key(&actual) {
-                        ensure!(
-                            actual == "touchid",
-                            "configured Touch ID key {actual} is missing; inspect its registered source"
-                        );
-                        scoped.keys.insert(
-                            actual.clone(),
-                            KeyConfig {
-                                kind: Some("secure-enclave".into()),
-                                mode: Some(Mode::Prompt),
-                                uses: Some(Many(vec![Use::Secrets])),
-                                ..Default::default()
-                            },
-                        );
-                    }
-                    let p = scoped.resolve(&actual)?;
-                    ensure!(
-                        p.kind == "secure-enclave"
-                            && p.mode == Mode::Prompt
-                            && p.verify.as_deref() != Some("user-presence"),
-                        "touchid requires a biometric Secure Enclave key"
-                    );
-                }
-                inventory::provision(
-                    &platform::Store,
-                    &scoped,
-                    &paths.config,
-                    paths,
-                    &mut current,
-                    Some(&actual),
-                )
-                .with_context(|| format!("provision provider {name}"))?;
-                if name == "touchid" && cfg!(target_os = "macos") {
-                    current.touchid = Some(actual);
-                    current.save(paths)?;
-                }
-            }
-            row = inspect(&Config::load(&paths.config)?, &State::load(paths)?, &name)?;
+pub(super) fn run(command: &ProviderCommand, _paths: &Paths, output: &Output) -> Result<()> {
+    #[cfg(target_os = "macos")]
+    let mut rows = inventory(_paths, seccy_macos_ui::touch_id_available())?;
+    #[cfg(not(target_os = "macos"))]
+    let mut rows: Vec<Provider> = Vec::new();
+    if let ProviderCommand::Provision(args) = command {
+        if let Some(name) = &args.name {
+            rows.retain(|row| &row.name == name);
+            ensure!(!rows.is_empty(), "unknown or unavailable provider {name}");
         }
-        rows.push(row);
+        #[cfg(target_os = "macos")]
+        for row in &mut rows {
+            if row.status == "not_provisioned" {
+                let (_, binding) =
+                    super::secret_manager::attach_piv(&row.name, _paths, output, true)?;
+                row.fingerprint = Some(seccy_core::envelope::fingerprint(&binding)?);
+                row.status = "provisioned";
+            }
+        }
     }
     let text = std::iter::once("Name\tKind\tStatus".to_string())
         .chain(
@@ -173,4 +82,21 @@ pub(super) fn run(command: &ProviderCommand, paths: &Paths, output: &Output) -> 
         .collect::<Vec<_>>()
         .join("\n");
     output.emit(json!({"ok":true,"providers":rows}), &text)
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn touchid_availability_is_independent_of_any_registered_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::resolve(Some(dir.path()), |_| None).unwrap();
+        let providers = inventory(&paths, true).unwrap();
+        assert_eq!(providers.len(), 1);
+        assert_eq!(providers[0].name, "touchid");
+        assert_eq!(providers[0].status, "available");
+        assert!(inventory(&paths, false).unwrap().is_empty());
+        assert!(!paths.state.exists());
+    }
 }

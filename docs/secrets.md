@@ -28,8 +28,8 @@ with Enter. Register each PIV identity once with `seccy providers add yubikey1
 --piv`, then use `seccy s enroll yubikey1` per project. A connected token or
 an alias already present in a secrets file cannot by itself authorize enrollment. Insert each selected
 token when requested; enrollment saves the recipient file once after all
-selected keys succeed. Use `seccy providers provision touchid` to prepare the
-built-in biometric identity before running `seccy s enroll touchid`.
+selected keys succeed. `seccy s enroll touchid` reuses this Mac's Touch ID
+secrets key or creates it on first enrollment. No provider setup is needed.
 For a machine key it marks
 the selected key `secrets = true` in Seccy's internal registry and adds its public
 recipient to the active secrets file. `seccy list --json` and `get --json` expose

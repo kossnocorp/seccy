@@ -110,12 +110,11 @@ seccy config inspect --json
 seccy config inspect -c ./config.toml --jq '.keys'
 ```
 
-`providers list` shows configured `[keys.NAME]` identities supported on this host
-(a reusable `[providers.NAME]` policy by itself is not a physical identity), plus the
-built-in `touchid` on a compatible Mac. A machine identity is `provisioned` when
-its registered key is present; a PIV identity is `provisioned` when its public
-binding is recorded (the token need not be connected to list it). Provisioning
-does not enroll recipients in a secrets file. Complete it before enrollment.
+On macOS, `providers list` shows built-in `touchid` as `available` when Touch ID
+is usable, plus named PIV identities. A PIV identity is `provisioned` when its
+public binding is recorded, even with the token unplugged. `providers provision`
+attaches pending PIV identities. Use `seccy list` and `seccy provision NAME`
+for machine keys such as `auth` and `signing`.
 
 Config inspection performs no private-key operations. It reports resolved keys, availability,
 source files, field provenance and deprecation warnings. Planned kinds can be inspected

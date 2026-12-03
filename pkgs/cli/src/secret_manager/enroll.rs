@@ -1,5 +1,5 @@
 use super::*;
-use seccy_core::config::Use;
+use seccy_core::config::{KeyConfig, Many, Use};
 
 pub(super) fn insert_key(label: &str, output: &Output) -> Result<()> {
     ensure!(
@@ -34,16 +34,54 @@ fn matching_card(name: &str, expected: &str, output: &Output) -> Result<()> {
     }
 }
 
-fn machine(handle: &str, keys: &seccy_core::Config, state: &State) -> Result<seccy_core::Identity> {
+fn machine(
+    handle: &str,
+    keys: &seccy_core::Config,
+    state: &mut State,
+    paths: &Paths,
+) -> Result<seccy_core::Identity> {
+    if handle == "touchid" && state.touchid.is_none() && !state.keys.contains_key(handle) {
+        ensure!(
+            seccy_macos_ui::touch_id_available(),
+            "Touch ID is unavailable on this Mac"
+        );
+        let mut scoped = keys.clone();
+        scoped
+            .keys
+            .entry(handle.into())
+            .or_insert_with(|| KeyConfig {
+                kind: Some("secure-enclave".into()),
+                mode: Some(Mode::Prompt),
+                uses: Some(Many(vec![Use::Secrets])),
+                ..Default::default()
+            });
+        check_configured_identity(&scoped, state, handle)?;
+        let policy = scoped.resolve(handle)?;
+        ensure!(
+            policy.kind == "secure-enclave"
+                && policy.mode == Mode::Prompt
+                && policy.verify.as_deref() != Some("user-presence"),
+            "touchid requires a biometric Secure Enclave key"
+        );
+        crate::inventory::provision(
+            &seccy_macos::SecureEnclave,
+            &scoped,
+            &paths.config,
+            paths,
+            state,
+            Some(handle),
+        )?;
+    }
     let name = if handle == "touchid" {
         state.touchid.as_deref().unwrap_or(handle)
     } else {
         handle
     };
     check_configured_identity(keys, state, name)?;
-    let record = state.keys.get(name).with_context(|| {
-        format!("provider {handle} is not provisioned; run seccy providers provision {handle}")
-    })?;
+    let record = state
+        .keys
+        .get(name)
+        .with_context(|| format!("key {name} is not provisioned; run seccy provision {name}"))?;
     ensure!(
         !record.retired
             && record.mode == Mode::Prompt
@@ -86,9 +124,9 @@ pub(super) fn run(
             (k == "touchid" || keys.keys.contains_key(k))
                 && check_configured_identity(keys, &state, k).is_ok()
         });
-        if seccy_macos_ui::touch_id_available()
-            && !candidates.iter().any(|s| biometric(&state.keys[s]))
-        {
+        if seccy_macos_ui::touch_id_available() {
+            let actual = state.touchid.as_deref().unwrap_or("touchid");
+            candidates.retain(|s| s != actual && s != "touchid");
             candidates.push("touchid".into());
         }
         let mut connected = None;
@@ -160,7 +198,7 @@ pub(super) fn run(
                 options.name.clone().unwrap_or_else(|| handle.clone()),
             )
         } else {
-            let id = machine(&handle, keys, &state)?;
+            let id = machine(&handle, keys, &mut state, paths)?;
             local.push(id.name.clone());
             let public = envelope::from_identity(&id)?;
             if handle == "touchid" {

@@ -51,7 +51,7 @@ fn providers_report_binding_status_without_a_card_or_enrollment() {
     let binding = envelope::from_identity(&identity())
         .unwrap()
         .replace("seccy-se1:", envelope::PIV_RECIPIENT);
-    fs::write(&path,format!("[keys.yubikey1]\nkind='piv'\nuse='secrets'\n[ keys.ready ]\nkind='piv'\nuse='secrets'\nbind='{binding}'\n")).unwrap();
+    fs::write(&path,format!("[keys.auth]\nkind='secure-enclave'\n[keys.signing]\nkind='secure-enclave'\n[keys.yubikey1]\nkind='piv'\nuse='secrets'\n[ keys.ready ]\nkind='piv'\nuse='secrets'\nbind='{binding}'\n")).unwrap();
     let args = ["-c", "providers.toml", "--json"];
     let listed = ok(cmd(dir)
         .args(["providers", "list"])
@@ -59,6 +59,9 @@ fn providers_report_binding_status_without_a_card_or_enrollment() {
         .output()
         .unwrap());
     let entries = listed["providers"].as_array().unwrap();
+    if let Some(row) = entries.iter().find(|p| p["name"] == "touchid") {
+        assert_eq!(row["status"], "available");
+    }
     assert!(
         entries
             .iter()

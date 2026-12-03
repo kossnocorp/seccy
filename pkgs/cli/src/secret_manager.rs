@@ -551,10 +551,14 @@ pub fn run(
             } else {
                 selected
             };
-            ensure!(
-                state.keys.contains_key(actual),
-                "provider {selected} is not provisioned; run seccy providers provision {selected}"
-            );
+            if !state.keys.contains_key(actual) {
+                if selected == "touchid" {
+                    anyhow::bail!(
+                        "no enrolled Touch ID key on this Mac; run seccy s enroll touchid for new secrets"
+                    );
+                }
+                anyhow::bail!("key {selected} is not provisioned; run seccy provision {selected}");
+            }
         }
     }
     let cwd = std::env::current_dir()?;
