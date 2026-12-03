@@ -85,12 +85,13 @@ impl SetupCard {
                     MgmKey::get_default(card)?
                 } else {
                     let input = secret("PIV management key (hex): ")?;
+                    let (pairs, remainder) = input.as_chunks::<2>();
                     ensure!(
-                        input.len().is_multiple_of(2) && input.iter().all(u8::is_ascii_hexdigit),
+                        remainder.is_empty() && input.iter().all(u8::is_ascii_hexdigit),
                         "expected a hexadecimal management key"
                     );
-                    let mut bytes = Zeroizing::new(Vec::with_capacity(input.len() / 2));
-                    for pair in input.chunks_exact(2) {
+                    let mut bytes = Zeroizing::new(Vec::with_capacity(pairs.len()));
+                    for pair in pairs {
                         bytes.push(u8::from_str_radix(std::str::from_utf8(pair)?, 16)?);
                     }
                     MgmKey::from_bytes(&bytes[..], Some(alg))?
