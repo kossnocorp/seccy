@@ -81,7 +81,7 @@ seccy s get TOKEN -i recovery -c ./bootstrap.toml -s ./seccy.toml
 
 No `provision`, registry enrollment, or agent is needed. `SECCY_IDENTITY` takes
 precedence over `-i`. Select the portable identity explicitly or put its alias
-in `[secrets].default_provider` in key config. Seccy matches
+in root-level `identity` in your user key config. Seccy matches
 the full public point and slot before showing the PIN prompt. If multiple
 readers match, disconnect all but the intended key. A wrong or missing key
 does not trigger fallback or creation.

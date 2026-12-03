@@ -108,7 +108,7 @@ fn enrollment_does_not_treat_a_public_recipient_as_a_configured_key() {
     let before = fs::read(&file).unwrap();
     fs::write(
         dir.join("prefs.toml"),
-        "[secrets]\ndefault_provider=['touchid','unconfigured']",
+        "identity=['touchid','unconfigured']",
     )
     .unwrap();
     for selector in [
@@ -221,11 +221,16 @@ fn physical_piv_bootstrap_without_agent_or_registry() {
         .unwrap());
     fs::write(
         dir.join("bootstrap.toml"),
-        "[secrets]\ndefault_provider=['recovery','touchid']\n",
+        format!("identity=['recovery','touchid']\n[keys.recovery]\nkind='piv'\nuse='secrets'\nbind='{binding}'\n"),
     )
     .unwrap();
     let clear = b"bootstrap-test\0\n";
     set(dir, "TOKEN", clear);
+    let project = dir.join("seccy.toml");
+    let before = fs::read_to_string(&project).unwrap();
+    let renamed = before.replacen("recovery =", "project-label =", 1);
+    assert_ne!(before, renamed);
+    fs::write(project, renamed).unwrap();
     for selector in [vec!["-i", "recovery"], vec![]] {
         let output = cmd(dir)
             .args(["s", "get", "TOKEN", "-c", "bootstrap.toml"])

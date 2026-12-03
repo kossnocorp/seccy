@@ -70,33 +70,20 @@ use='ssh-auth'
 
 #[test]
 fn ordered_decryption_defaults_accept_handles_and_replace_in_local_overlay() {
-    assert!(Config::parse("[secrets]\ndefault_provider=[]").is_err());
-    assert!(Config::parse("[secrets]\ndefault_provider=['key','key']").is_err());
-    assert!(Config::parse("[secrets]\ndefault_provider='not a handle'").is_err());
+    assert!(Config::parse("[secrets]\ndefault_provider='formerly-valid'").is_err());
+    assert!(Config::parse("identity=[]").is_err());
+    assert!(Config::parse("identity=['key','key']").is_err());
+    assert!(Config::parse("identity='not a handle'").is_err());
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");
-    std::fs::write(&path, "[secrets]\ndefault_provider=['b','a','touchid']").unwrap();
+    std::fs::write(&path, "identity=['b','a','touchid']").unwrap();
     assert_eq!(
-        Config::load(&path)
-            .unwrap()
-            .secrets
-            .default_provider
-            .unwrap()
-            .0,
+        Config::load(&path).unwrap().identity.unwrap().0,
         ["b", "a", "touchid"]
     );
-    std::fs::write(
-        dir.path().join("config.local.toml"),
-        "[secrets]\ndefault_provider='touchid'",
-    )
-    .unwrap();
+    std::fs::write(dir.path().join("config.local.toml"), "identity='touchid'").unwrap();
     assert_eq!(
-        Config::load(&path)
-            .unwrap()
-            .secrets
-            .default_provider
-            .unwrap()
-            .0,
+        Config::load(&path).unwrap().identity.unwrap().0,
         ["touchid"]
     );
 }

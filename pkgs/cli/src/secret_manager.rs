@@ -123,40 +123,16 @@ fn enrollment_candidates(state: &State) -> Vec<String> {
         .collect()
 }
 
-fn piv_for<'a>(
-    key: &str,
-    keys: &'a seccy_core::Config,
-    config: &'a Config,
-) -> Result<Option<&'a str>> {
-    let recipient = config
-        .recipients
-        .get(key)
-        .filter(|s| s.starts_with(envelope::PIV_RECIPIENT));
+fn piv_for<'a>(key: &str, keys: &'a seccy_core::Config) -> Result<Option<&'a str>> {
     if keys.keys.contains_key(key) {
         let binding = keys.piv_binding(key, &keys.resolve(key)?)?;
         ensure!(
             key != "touchid" || binding.is_none(),
             "touchid cannot refer to a PIV identity"
         );
-        if let (Some(binding), Some(public)) = (binding, config.recipients.get(key)) {
-            ensure!(
-                public == binding,
-                "recipient {key} conflicts with its configured PIV binding"
-            );
-        }
-        if let Some(public) = recipient {
-            ensure!(
-                binding == Some(public.as_str()),
-                "PIV recipient {key} conflicts with its configured identity"
-            );
-        }
         return Ok(binding);
     }
-    ensure!(
-        key != "touchid" || recipient.is_none(),
-        "touchid cannot refer to a PIV recipient"
-    );
-    Ok(recipient.map(String::as_str))
+    Ok(None)
 }
 
 fn biometric(record: &seccy_core::state::Record) -> bool {
@@ -166,17 +142,7 @@ fn biometric(record: &seccy_core::state::Record) -> bool {
         && p.verify.as_deref() != Some("user-presence")
 }
 
-fn local_match(
-    state: &State,
-    env: &envelope::Envelope,
-    key: &str,
-    config: &Config,
-) -> Result<Option<String>> {
-    let fp = config
-        .recipients
-        .get(key)
-        .map(|r| envelope::fingerprint(r))
-        .transpose()?;
+fn local_match(state: &State, env: &envelope::Envelope, key: &str) -> Result<Option<String>> {
     let machine = if key == "touchid" {
         state.touchid.as_deref().unwrap_or(key)
     } else {
@@ -192,15 +158,10 @@ fn local_match(
                     .as_ref()
                     .is_some_and(|f| env.wrapped.contains_key(f))
                 && (key != "touchid" || biometric(r))
-                && (name.as_str() == machine
-                    || r.alias.as_deref() == Some(machine)
-                    || (key != "touchid"
-                        && !state.keys.contains_key(key)
-                        && fp.is_some()
-                        && fp == r.fingerprint))
+                && (name.as_str() == machine || r.alias.as_deref() == Some(machine))
         })
         .collect();
-    found.sort_by_key(|(name, r)| (r.retired, name.as_str() != machine, fp != r.fingerprint));
+    found.sort_by_key(|(name, r)| (r.retired, name.as_str() != machine));
     Ok(found.first().map(|(n, _)| (*n).clone()))
 }
 
@@ -254,14 +215,14 @@ fn decrypt(
     let paths = Paths::from_env()?;
     let state = State::load(&paths)?;
     let envelope = envelope::Envelope::parse(&secret.value, name)?;
-    let selected = match (selected, &key_config.secrets.default_provider) {
+    let selected = match (selected, &key_config.identity) {
         (None, Some(defaults)) => Some(first_available(
             &defaults.0,
             &envelope,
-            |h| piv_for(h, key_config, config),
+            |h| piv_for(h, key_config),
             seccy_macos::piv::probe_bindings,
             |h| {
-                let Some(local) = local_match(&state, &envelope, h, config)? else {
+                let Some(local) = local_match(&state, &envelope, h)? else {
                     return Ok(false);
                 };
                 check_configured_identity(key_config, &state, &local)?;
@@ -274,7 +235,7 @@ fn decrypt(
         _ => selected,
     };
     if let Some(handle) = selected
-        && let Some(binding) = piv_for(handle, key_config, config)?
+        && let Some(binding) = piv_for(handle, key_config)?
     {
         ensure!(
             !state.keys.contains_key(handle),
@@ -305,7 +266,7 @@ fn decrypt(
     let _lock = crate::inventory::read_lock(&paths)?;
     let state = State::load(&paths)?;
     let identity = match selected {
-        Some(key) => local_match(&state, &envelope, key, config)?
+        Some(key) => local_match(&state, &envelope, key)?
             .context("no enrolled local prompt key matches this secret and identity")?,
         None => select_identity(&state, &envelope, None)?,
     };
@@ -450,14 +411,13 @@ fn decrypt_batch(
     if names.is_empty() {
         return Ok(Vec::new());
     }
-    if (selected.is_none() && key_config.secrets.default_provider.is_some())
+    if (selected.is_none() && key_config.identity.is_some())
         || selected
-            .map(|s| piv_for(s, key_config, config))
+            .map(|s| piv_for(s, key_config))
             .transpose()?
             .flatten()
             .is_some()
         || selected == Some("touchid")
-        || selected.is_some_and(|s| config.recipients.contains_key(s))
     {
         return names
             .iter()
@@ -526,7 +486,7 @@ pub fn run(
     }
 
     let key_config = seccy_core::Config::load(&paths.config)?;
-    let allow_inherited = args.identity.is_none() && key_config.secrets.default_provider.is_none();
+    let allow_inherited = args.identity.is_none() && key_config.identity.is_none();
     if let Some(selected) = args.identity.as_deref()
         && matches!(
             args.command,
@@ -1126,6 +1086,40 @@ mod recovery_tests {
             );
         }
         config.save().unwrap();
+    }
+
+    #[test]
+    fn rename_project_label_decrypts_original_ciphertext_even_with_stale_legacy_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("seccy.toml");
+        let ciphertext = envelope::encrypt("TOKEN", b"original", &[public(1)], |_, key| {
+            Ok(B64.encode(key))
+        })
+        .unwrap();
+        let original = format!(
+            "[recipients]\nauth = {:?}\n[secrets.TOKEN]\nrecipients = ['auth']\nvalue = {ciphertext:?}\n",
+            public(1)
+        );
+        for (label, file) in [
+            ("auth", original.clone()),
+            ("kossnocorp", original.replacen("auth =", "kossnocorp =", 1)),
+        ] {
+            std::fs::write(&project, file).unwrap();
+            let cfg = Config::load(&project, dir.path(), Some(&project), false).unwrap();
+            let secret = &cfg.secrets["TOKEN"];
+            assert_eq!(secret.value, ciphertext);
+            assert_eq!(secret.recipients, [label]);
+            let parsed = envelope::Envelope::parse(&secret.value, "TOKEN").unwrap();
+            let fp = envelope::fingerprint(&public(1)).unwrap();
+            assert_eq!(
+                &*parsed
+                    .decrypt(&B64.decode(&parsed.wrapped[&fp]).unwrap())
+                    .unwrap(),
+                b"original"
+            );
+        }
+        std::fs::write(&project, original.replace(&public(1), &public(2))).unwrap();
+        assert!(Config::load(&project, dir.path(), Some(&project), false).is_err());
     }
 
     #[test]

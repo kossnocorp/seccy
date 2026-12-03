@@ -234,11 +234,7 @@ mod tests {
         };
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
-        fs::write(
-            &path,
-            "# personal settings\n[secrets]\ndefault_provider='touchid'\n",
-        )
-        .unwrap();
+        fs::write(&path, "# personal settings\nidentity='touchid'\n").unwrap();
         assert!(write_binding(&path, "work", &bind(1)).unwrap());
         let saved = fs::read_to_string(&path).unwrap();
         assert!(saved.contains("# personal settings"));

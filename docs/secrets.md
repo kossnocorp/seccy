@@ -21,7 +21,7 @@ seccy s get -s ~/code/project/seccy.toml DATABASE_URL
 seccy s exec DATABASE_URL -- ./application
 ```
 
-`enroll` without a key enrolls every `[secrets].default_provider` in order. With
+`enroll` without a key enrolls every key in your root-level `identity` setting in order. With
 no defaults it offers eligible configured keys and built-in Touch ID: one is
 selected automatically; for several, toggle choices with Space and confirm
 with Enter. Register each PIV identity once with `seccy providers add yubikey1
@@ -72,8 +72,13 @@ macbook = "seccy-se1:<base64-uncompressed-P256-public-point>"
 backup_mac = "seccy-se1:<another-public-point>"
 
 [secrets]
-DATABASE_URL = { recipients = ["macbook", "backup_mac"], value = "seccy:secrets:v1:<ciphertext>" }
+DATABASE_URL = { value = "seccy:secrets:v1:<ciphertext>" }
 ```
+
+The recipient names are project labels. For example, `seccy s enroll yk-nfc-cf
+--name kossnocorp` records the public key under `kossnocorp`. Rename just that
+label to change how it's displayed: the ciphertext and the local key handle
+remain unchanged. Old per-secret `recipients` lists aren't used to select keys.
 
 The placeholders above are illustrative, not valid recipients. Get an actual
 recipient from `enroll` or `recipients list`. A fingerprint alone cannot encrypt:
@@ -163,8 +168,7 @@ fingerprint and does not restore access to existing ciphertext.
 Set an ordered default in key config (`config.toml` or its local overlay):
 
 ```toml
-[secrets]
-default_provider = ["yubikey1", "yubikey2", "touchid"] # or "touchid"
+identity = ["yubikey1", "yubikey2", "touchid"] # or a single key name
 ```
 
 For each secret, the first addressed and available default wins. A missing
@@ -176,7 +180,7 @@ lexicographic by local key name; use `-i KEY` / `--identity KEY` to choose anoth
 or failure does not silently try other identities or weaker policies.
 
 `SECCY_IDENTITY` takes precedence over `-i` / `--identity`. The value is the logical
-key handle, `touchid`, or an enrolled public recipient alias. Selection applies
+local key handle (including built-in `touchid`), not a project label. Selection applies
 to `get`, `exec`, `reencrypt`, and recipient removal when it needs to decrypt.
 Enrollment accepts a positional key or `-i` and rejects conflicting selections.
 An empty environment value is an error. Portable PIV keys need no local registry.

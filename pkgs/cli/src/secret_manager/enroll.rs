@@ -116,7 +116,7 @@ pub(super) fn run(
     );
     let targets = if let Some(key) = options.key.or(identity) {
         vec![key]
-    } else if let Some(defaults) = &keys.secrets.default_provider {
+    } else if let Some(defaults) = &keys.identity {
         defaults.0.clone()
     } else {
         let mut candidates = enrollment_candidates(&state);
@@ -181,22 +181,18 @@ pub(super) fn run(
             );
             matching_card(&handle, binding, output)?;
             let public = binding.to_owned();
-            if let Some(alias) = &options.name {
-                ensure!(
-                    alias != "touchid" && !state.keys.contains_key(alias),
-                    "PIV recipient alias conflicts with a local identity"
-                );
-                if keys.keys.contains_key(alias) {
-                    ensure!(
-                        keys.piv_binding(alias, &keys.resolve(alias)?)? == Some(&public),
-                        "PIV recipient alias conflicts with configured key {alias}"
-                    );
-                }
-            }
-            (
-                public,
-                options.name.clone().unwrap_or_else(|| handle.clone()),
-            )
+            let alias = options
+                .name
+                .clone()
+                .or_else(|| {
+                    config
+                        .recipients
+                        .iter()
+                        .find(|(_, b)| **b == public)
+                        .map(|(n, _)| n.clone())
+                })
+                .unwrap_or_else(|| handle.clone());
+            (public, alias)
         } else {
             let id = machine(&handle, keys, &mut state, paths)?;
             local.push(id.name.clone());

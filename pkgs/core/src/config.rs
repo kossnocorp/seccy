@@ -175,15 +175,8 @@ pub struct Experimental {
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct SecretsPreferences {
-    pub default_provider: Option<Many<String>>,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct Config {
-    #[serde(default)]
-    pub secrets: SecretsPreferences,
+    pub identity: Option<Many<String>>,
     #[serde(default)]
     pub experimental: Experimental,
     pub log_level: Option<String>,
@@ -309,12 +302,12 @@ impl Config {
         Ok(c)
     }
     pub fn validate(&self) -> Result<()> {
-        if let Some(defaults) = &self.secrets.default_provider {
+        if let Some(defaults) = &self.identity {
             ensure!(
                 !defaults.0.is_empty()
                     && defaults.0.len() <= 32
                     && defaults.0.iter().all(|s| valid_handle(s)),
-                "secrets.default_provider must contain 1–32 distinct key handles"
+                "identity must contain 1–32 distinct key handles"
             );
         }
         validate_email(self.email.as_deref(), "email")?;
@@ -684,9 +677,12 @@ impl Config {
             file.take(1024 * 1024 + 1).read_to_string(&mut text)?;
             ensure!(text.len() <= 1024 * 1024, "configuration exceeds 1 MiB");
             // Validate fields in each layer too, without requiring cross-layer references.
-            let _: Config =
+            let next: toml::Value =
                 toml::from_str(&text).with_context(|| format!("invalid config {}", p.display()))?;
-            let next: toml::Value = toml::from_str(&text)?;
+            let _: Config = next
+                .clone()
+                .try_into()
+                .with_context(|| format!("invalid config {}", p.display()))?;
             merge(&mut value, next, "", &p, &mut provenance);
             sources.push(p);
         }

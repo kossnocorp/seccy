@@ -496,8 +496,7 @@ fn run(app: App, output: &Output) -> Result<()> {
     if let Some(config) = &app.config {
         paths.config = std::path::absolute(config)?;
     }
-    // Recipient aliases and ordered defaults are resolved against the secrets
-    // file, not just keys in the global configuration.
+    // An explicit or configured identity may need a native PIV prompt.
     #[cfg(target_os = "macos")]
     if unsafe { libc::pthread_main_np() } != 0
         && let Commands::Secrets(args) = &app.command
@@ -512,10 +511,7 @@ fn run(app: App, output: &Output) -> Result<()> {
         )
         && (std::env::var_os("SECCY_IDENTITY").is_some()
             || args.identity.is_some()
-            || Config::load(&paths.config)?
-                .secrets
-                .default_provider
-                .is_some())
+            || Config::load(&paths.config)?.identity.is_some())
     {
         seccy_macos_ui::run_capture(cli_entry);
         return Ok(());

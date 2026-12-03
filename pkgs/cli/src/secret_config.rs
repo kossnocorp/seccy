@@ -3,7 +3,7 @@ use anyhow::{Context, Result, ensure};
 use seccy_core::envelope;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     fs,
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -38,6 +38,8 @@ pub fn config_dir(path: &Path) -> Result<()> {
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Secret {
+    // Derived on load. Older files also stored this display list.
+    #[serde(default)]
     pub recipients: Vec<String>,
     pub value: String,
 }
@@ -224,6 +226,7 @@ impl Config {
             sources: vec![],
             target,
         };
+        let mut by_fp = BTreeMap::new();
         for path in paths {
             let original = read(&path)?;
             let text = original.as_deref().unwrap_or("");
@@ -237,6 +240,8 @@ impl Config {
             for (name, recipient) in data.recipients {
                 ensure!(valid_id(&name), "invalid recipient alias");
                 envelope::point(&recipient)?;
+                // Inherited files may use a different label for the same key.
+                by_fp.insert(envelope::fingerprint(&recipient)?, name.clone());
                 if let Some(previous) = result.recipients.get(&name) {
                     ensure!(
                         previous == &recipient,
@@ -245,31 +250,26 @@ impl Config {
                 }
                 result.recipients.insert(name, recipient);
             }
-            for (name, secret) in data.secrets {
+            ensure!(
+                result.recipients.len() <= envelope::MAX_RECIPIENTS,
+                "at most 32 recipients are supported"
+            );
+            for (name, mut secret) in data.secrets {
                 ensure!(envelope::valid_name(&name), "invalid secret name");
-                ensure!(
-                    !secret.recipients.is_empty()
-                        && secret.recipients.len() <= envelope::MAX_RECIPIENTS,
-                    "invalid secret recipient count"
-                );
-                let distinct: BTreeSet<_> = secret.recipients.iter().collect();
-                ensure!(
-                    distinct.len() == secret.recipients.len(),
-                    "duplicate secret recipient alias"
-                );
-                // Validate where defined, before any descendant overrides it.
-                let public = secret
-                    .recipients
-                    .iter()
-                    .map(|r| {
-                        result
-                            .recipients
-                            .get(r)
-                            .cloned()
-                            .with_context(|| format!("unknown recipient {r}"))
-                    })
-                    .collect::<Result<Vec<_>>>()?;
-                envelope::Envelope::parse(&secret.value, &name)?.matches(&public)?;
+                // Match the actual wrappers, not every enrolled recipient: a newly
+                // enrolled key cannot read older ciphertext until re-encryption.
+                let env = envelope::Envelope::parse(&secret.value, &name)?;
+                secret.recipients.clear();
+                let mut public = Vec::new();
+                for fp in env.wrapped.keys() {
+                    let alias = by_fp
+                        .get(fp)
+                        .with_context(|| format!("missing public recipient {fp} for {name}"))?;
+                    secret.recipients.push(alias.clone());
+                    public.push(result.recipients[alias].clone());
+                }
+                env.matches(&public)?;
+                secret.recipients.sort();
                 result.origins.insert(name.clone(), path.clone());
                 result.secrets.insert(name, secret);
             }
@@ -306,6 +306,13 @@ impl Config {
             );
         }
         if !self.recipients.contains_key(name) {
+            let fp = envelope::fingerprint(public)?;
+            for key in self.recipients.values() {
+                ensure!(
+                    envelope::fingerprint(key)? != fp,
+                    "public key already has a recipient label"
+                );
+            }
             ensure!(
                 self.recipients.len() < envelope::MAX_RECIPIENTS,
                 "at most 32 recipients are supported"
@@ -327,23 +334,21 @@ impl Config {
             .or_insert(Item::Value(Value::InlineTable(InlineTable::new())))
             .as_table_like_mut()
             .expect("validated secret entry");
-        let recipients = entry
-            .entry("recipients")
-            .or_insert(toml_edit::value(toml_edit::Array::new()))
-            .as_array_mut()
-            .expect("validated recipients array");
-        recipients.retain(|v| {
-            secret
-                .recipients
-                .iter()
-                .any(|s| Some(s.as_str()) == v.as_str())
-        });
-        for alias in &secret.recipients {
-            if !recipients
-                .iter()
-                .any(|v| v.as_str() == Some(alias.as_str()))
-            {
-                recipients.push(alias.as_str());
+        // Keep comments/formatting on legacy display lists, but don't add one.
+        if let Some(recipients) = entry.get_mut("recipients").and_then(Item::as_array_mut) {
+            recipients.retain(|v| {
+                secret
+                    .recipients
+                    .iter()
+                    .any(|s| Some(s.as_str()) == v.as_str())
+            });
+            for alias in &secret.recipients {
+                if !recipients
+                    .iter()
+                    .any(|v| v.as_str() == Some(alias.as_str()))
+                {
+                    recipients.push(alias.as_str());
+                }
             }
         }
         let item = entry
