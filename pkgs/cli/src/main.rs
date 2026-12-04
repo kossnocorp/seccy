@@ -81,7 +81,7 @@ struct App {
 enum Commands {
     /// Inspect the effective configuration and provider resolution without hardware access
     Config(ConfigArgs),
-    /// Register hardware keys
+    /// Inspect and manage hardware keys
     Keys(KeysArgs),
     /// List and provision configured hardware identities
     Providers(ProviderArgs),
@@ -106,7 +106,7 @@ enum Commands {
     Provision(ProvisionArgs),
     /// Replace a key generation under the same name; preserve the old decryption key
     Rebuild(RebuildArgs),
-    /// List active registered and user-config keys with their status and source
+    /// Shortcut for keys list
     List(ListArgs),
     /// Show information for a registered or user-config key
     Get(KeyArgs),
@@ -166,8 +166,24 @@ struct KeysArgs {
 
 #[derive(Subcommands)]
 enum KeysCommand {
+    /// List active registered and user-config keys with their status and source
+    List(ListArgs),
     /// Configure and provision a named hardware key
     Add(AddKeyArgs),
+    /// Show a key's status, source, and public information
+    Get(KeyArgs),
+    /// Provision configured machine keys
+    Provision(ProvisionArgs),
+    /// Replace a key generation and retain its old decryption key
+    Rebuild(RebuildArgs),
+    /// Write missing or outdated public-key files
+    Sync(Empty),
+    /// Delete a key from the registry, public files, and key store
+    Remove(RemoveArgs),
+    /// Delete all registered keys and public files; preserve source configs
+    Purge(ConfirmArgs),
+    /// List key algorithms, supported operations, and device requirements
+    Algorithms(Empty),
 }
 
 #[derive(Args)]
@@ -508,6 +524,21 @@ fn cli_main() {
 }
 
 fn run(mut app: App, output: &Output) -> Result<()> {
+    if let Commands::Keys(keys) = app.command {
+        app.command = match keys.command {
+            KeysCommand::List(args) => Commands::List(args),
+            KeysCommand::Get(args) => Commands::Get(args),
+            KeysCommand::Provision(args) => Commands::Provision(args),
+            KeysCommand::Rebuild(args) => Commands::Rebuild(args),
+            KeysCommand::Sync(args) => Commands::Sync(args),
+            KeysCommand::Remove(args) => Commands::Remove(args),
+            KeysCommand::Purge(args) => Commands::Purge(args),
+            KeysCommand::Algorithms(args) => Commands::Providers(ProviderArgs {
+                command: ProviderCommand::Algorithms(args),
+            }),
+            KeysCommand::Add(_) => Commands::Keys(keys),
+        };
+    }
     if let Commands::Exec(shortcut) = app.command {
         app.command = Commands::Secrets(secret_args::SecretsArgs {
             scope: shortcut.scope,
@@ -552,8 +583,10 @@ fn run(mut app: App, output: &Output) -> Result<()> {
         }
     }
     logging::init(&paths)?;
-    if let Commands::Keys(args) = &app.command {
-        let KeysCommand::Add(add) = &args.command;
+    if let Commands::Keys(KeysArgs {
+        command: KeysCommand::Add(add),
+    }) = &app.command
+    {
         #[cfg(target_os = "macos")]
         return keys::add(&platform::Store, add, &paths, output);
         #[cfg(not(target_os = "macos"))]

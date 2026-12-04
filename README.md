@@ -300,13 +300,18 @@ email = "automation@example.com"
 ```
 
 ```sh
-seccy provision --json
-seccy list --json
-seccy list --retired --json  # include retained old generations
-seccy get personal --json
-seccy sync --json
+seccy keys provision --json
+seccy keys list --json       # shorthand: seccy list --json
+seccy keys list --retired --json  # include retained old generations
+seccy keys get personal --json
+seccy keys sync --json
 seccy agent --json
 ```
+
+`seccy keys` groups `add`, `list`, `get`, `provision`, `rebuild`, `sync`,
+`remove`, `purge`, and `algorithms`. The existing top-level inventory commands
+(such as `seccy get personal`) accept the same arguments as their `keys`
+counterparts. `seccy keys algorithms` also works as `seccy providers algorithms`.
 
 Provisioning records keys in `$XDG_STATE_HOME/seccy/state.toml` (default
 `~/.local/state/seccy/state.toml`). Each record retains its mode, public identity,

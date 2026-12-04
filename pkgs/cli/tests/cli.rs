@@ -14,7 +14,12 @@ fn destructive_commands_require_confirmation_and_accept_both_yes_flags() {
     let config = dir.path().join("config/seccy/config.toml");
     std::fs::create_dir_all(config.parent().unwrap()).unwrap();
     std::fs::write(&config, "[keys.example]\nmode = 'notify'\n").unwrap();
-    for command in [vec!["remove", "example"], vec!["purge"]] {
+    for command in [
+        vec!["remove", "example"],
+        vec!["purge"],
+        vec!["keys", "remove", "example"],
+        vec!["keys", "purge"],
+    ] {
         for flag in [None, Some("-y"), Some("--yes")] {
             let mut cmd = Command::new(env!("CARGO_BIN_EXE_seccy"));
             cmd.args(&command)
@@ -75,7 +80,7 @@ fn inventory_survives_missing_source_and_merges_user_config() {
     )
     .unwrap();
     let result = Command::new(env!("CARGO_BIN_EXE_seccy"))
-        .args(["list", "--json"])
+        .args(["keys", "list", "--json"])
         .current_dir(dir.path())
         .env("HOME", dir.path())
         .env_remove("XDG_CONFIG_HOME")
@@ -704,7 +709,7 @@ fn list_hides_retired_generations_unless_requested() {
         }
     }
     let result = Command::new(env!("CARGO_BIN_EXE_seccy"))
-        .args(["get", old, "--json"])
+        .args(["keys", "get", old, "--json"])
         .current_dir(dir.path())
         .env("HOME", dir.path())
         .env("XDG_CONFIG_HOME", dir.path().join(".config"))
