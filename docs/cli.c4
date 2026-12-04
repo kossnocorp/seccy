@@ -1,0 +1,516 @@
+// CLI declarations: pkgs/cli/src/{main,secret_args,wrappers}.rs.
+// Follow arrows in command-line order. <X> is required, [X] is optional,
+// and … means repeatable. Positionals are declared in invocation order.
+// Root flags apply throughout except --version. The scope flags on secrets
+// also apply to its subcommands, including those under recipients.
+// Commands point to full flags; alternate spellings point to the same flag.
+specification {
+  element cli { style { size large; textSize large; color indigo } }
+  element branchCommand { style { size medium; color amber } }
+  element command { style { size small; color secondary } }
+  element flag { style { color green } }
+  element argument { style { size xsmall; color amber } }
+  element alias { style { size xsmall; sizing fixed; color muted } }
+  element commandAlias { style { size xsmall; color muted } }
+}
+
+model {
+  cli seccy 'seccy' 'Hardware-backed SSH authentication, Git signing, and secret encryption.'
+  flag json '--json' 'Emit JSON.'
+  flag jq '--jq <JQ>' 'Filter JSON with a jq expression.'
+  flag jqRaw '--jq-raw <JQ_RAW>' 'Print jq string results without quotes.'
+  flag jqExit '--jq-exit-status <JQ_EXIT_STATUS>' 'Exit 1 for false/null or 4 for no results.'
+  flag configPath '--config <CONFIG>' 'Override the global key configuration base.'
+  alias shortC '-c'
+  alias longC '--c'
+  flag globalSecrets '--global-secrets <GLOBAL_SECRETS>' 'Override the global secrets base.'
+  alias gs '--gs'
+  flag helpFlag '--help' 'Show help for the current command.'
+  alias h '-h'
+  flag version '--version' 'Print the CLI version.'
+  alias v '-V'
+  commandAlias x 'x'
+  commandAlias github 'github'
+  commandAlias gitlab 'gitlab'
+  commandAlias list 'list'
+  commandAlias get 'get'
+  commandAlias provision 'provision'
+  commandAlias rebuild 'rebuild'
+  commandAlias sync 'sync'
+  commandAlias remove 'remove'
+  commandAlias purge 'purge'
+  commandAlias s 's'
+  commandAlias w 'w'
+  seccy -> json
+  seccy -> jq
+  seccy -> jqRaw
+  seccy -> jqExit
+  seccy -> configPath
+  shortC -> configPath 'alias of'
+  longC -> configPath 'alias of'
+  seccy -> globalSecrets
+  gs -> globalSecrets 'alias of'
+  seccy -> helpFlag
+  h -> helpFlag 'alias of'
+  seccy -> version
+  v -> version 'alias of'
+  seccy -> help
+  seccy -> activate
+  seccy -> agent
+  seccy -> config
+  seccy -> cryptoCheck
+  seccy -> decrypt
+  seccy -> encrypt
+  seccy -> exec
+  seccy -> x
+  x -> exec 'alias of'
+  seccy -> fnox
+  seccy -> gh
+  seccy -> github
+  github -> gh 'alias of'
+  seccy -> glab
+  seccy -> gitlab
+  gitlab -> glab 'alias of'
+  seccy -> init
+  seccy -> keys
+  seccy -> list
+  seccy -> get
+  seccy -> provision
+  seccy -> rebuild
+  seccy -> sync
+  seccy -> remove
+  seccy -> purge
+  list -> keys_list 'alias of'
+  get -> keys_get 'alias of'
+  provision -> keys_provision 'alias of'
+  rebuild -> keys_rebuild 'alias of'
+  sync -> keys_sync 'alias of'
+  remove -> keys_remove 'alias of'
+  purge -> keys_purge 'alias of'
+  seccy -> providers
+  seccy -> secrets
+  seccy -> s
+  s -> secrets 'alias of'
+  seccy -> service
+  seccy -> shell
+  seccy -> wrappers
+  seccy -> w
+  w -> wrappers 'alias of'
+
+  command help 'help' 'Show help for the CLI or a nested command.'
+  argument help_path '[COMMAND]…'
+  help -> help_path
+
+  command activate 'activate' 'Print shell setup and supported wrapper hooks.'
+  argument activate_shellType '[SHELL_TYPE]' 'Defaults to SHELL.'
+  activate -> activate_shellType
+
+  command agent 'agent' 'Run the SSH agent in the foreground.'
+  flag agent_socket '--socket <SOCKET>'
+  agent -> agent_socket
+
+  branchCommand config 'config' 'Inspect configuration and provider resolution.'
+  config -> config_inspect
+  config -> config_help
+
+  command config_inspect 'inspect' 'Show the effective configuration without accessing hardware.'
+
+  command config_help 'help'
+  argument config_help_path '[COMMAND]…'
+  config_help -> config_help_path
+
+  command cryptoCheck 'crypto-check' 'Check the running agent and encryption key.'
+  argument cryptoCheck_name '<NAME>'
+  flag cryptoCheck_socket '--socket <SOCKET>'
+  flag cryptoCheck_verify '--verify' 'Perform an encryption/decryption round trip.'
+  cryptoCheck -> cryptoCheck_name
+  cryptoCheck -> cryptoCheck_socket
+  cryptoCheck -> cryptoCheck_verify
+
+  command decrypt 'decrypt' 'Decrypt ciphertext from stdin through the agent.'
+  argument decrypt_name '<NAME>'
+  flag decrypt_socket '--socket <SOCKET>'
+  decrypt -> decrypt_name
+  decrypt -> decrypt_socket
+
+  command encrypt 'encrypt' 'Encrypt stdin with a configured public key.'
+  argument encrypt_name '<NAME>'
+  encrypt -> encrypt_name
+
+  command exec 'exec' 'Shortcut for seccy secrets exec.'
+  flag exec_globalScope '--global' 'Use only the user secrets.toml.'
+  flag exec_secretsFile '--secrets <SECRETS>' 'Use only this secrets file.'
+  flag exec_identity '--identity <IDENTITY>' 'Select the decryption key.'
+  flag exec_profile '--profile <PROFILE>' 'Select the secrets profile (default: default).'
+  flag exec_bundle '--bundle <BUNDLE>…' 'Repeat the flag or separate bundle names with commas.'
+  argument exec_args '[ARGS]…' 'Optional NAME or SOURCE:DEST bindings, then -- and the command with its arguments.'
+  alias exec_g '-g'
+  alias exec_s '-s'
+  alias exec_file '--file'
+  alias exec_i '-i'
+  alias exec_p '-p'
+  alias exec_b '-b'
+  alias exec_bundles '--bundles'
+  exec -> exec_globalScope
+  exec -> exec_secretsFile
+  exec -> exec_identity
+  exec -> exec_profile
+  exec -> exec_bundle
+  exec -> exec_args
+  exec_g -> exec_globalScope 'alias of'
+  exec_s -> exec_secretsFile 'alias of'
+  exec_file -> exec_secretsFile 'alias of'
+  exec_i -> exec_identity 'alias of'
+  exec_p -> exec_profile 'alias of'
+  exec_b -> exec_bundle 'alias of'
+  exec_bundles -> exec_bundle 'alias of'
+  exec -> secrets_exec 'delegates to'
+
+  branchCommand fnox 'fnox' 'Manage the fnox plugin.'
+  fnox -> fnox_init
+  fnox -> fnox_info
+  fnox -> fnox_help
+
+  command fnox_init 'init' 'Install or update the embedded plugin.'
+
+  command fnox_info 'info' 'Show the installed plugin directory and provider file.'
+
+  command fnox_help 'help'
+  argument fnox_help_path '[COMMAND]…'
+  fnox_help -> fnox_help_path
+
+  branchCommand gh 'gh' 'Manage GitHub SSH keys using gh.'
+  gh -> gh_sync
+  gh -> gh_help
+
+  command gh_sync 'sync' 'Reconcile authentication and signing keys.'
+  flag gh_sync_yes '--yes' 'Apply without confirmation.'
+  alias gh_sync_y '-y'
+  flag gh_sync_cmd '--cmd <CMD>' 'Command prefix (default: gh).'
+  gh_sync -> gh_sync_yes
+  gh_sync_y -> gh_sync_yes 'alias of'
+  gh_sync -> gh_sync_cmd
+
+  command gh_help 'help'
+  argument gh_help_path '[COMMAND]…'
+  gh_help -> gh_help_path
+
+  branchCommand glab 'glab' 'Manage GitLab SSH keys using glab.'
+  glab -> glab_sync
+  glab -> glab_help
+
+  command glab_sync 'sync' 'Reconcile authentication and signing keys.'
+  flag glab_sync_yes '--yes' 'Apply without confirmation.'
+  alias glab_sync_y '-y'
+  flag glab_sync_cmd '--cmd <CMD>' 'Command prefix (default: glab).'
+  flag glab_sync_hostname '--hostname <HOSTNAME>' 'Select the GitLab instance.'
+  glab_sync -> glab_sync_yes
+  glab_sync_y -> glab_sync_yes 'alias of'
+  glab_sync -> glab_sync_cmd
+  glab_sync -> glab_sync_hostname
+
+  command glab_help 'help'
+  argument glab_help_path '[COMMAND]…'
+  glab_help -> glab_help_path
+
+  command init 'init' 'Initialize the Linux TPM/FIDO vault.'
+  flag init_list '--list' 'List connected FIDO authenticators without enrolling.'
+  flag init_device '--device <DEVICE>' 'Select a device for enrollment.'
+  init -> init_list
+  init -> init_device
+
+  branchCommand keys 'keys' 'Inspect and manage hardware keys.'
+  keys -> keys_list
+  keys -> keys_add
+  keys -> keys_algorithms
+  keys -> keys_get
+  keys -> keys_provision
+  keys -> keys_rebuild
+  keys -> keys_sync
+  keys -> keys_remove
+  keys -> keys_purge
+  keys -> keys_help
+
+  command keys_list 'list' 'List registered and user-configured keys.'
+  flag keys_list_retired '--retired' 'Include retired key generations.'
+  keys_list -> keys_list_retired
+
+  command keys_add 'add' 'Configure and provision a named hardware key.'
+  argument keys_add_name '<NAME>'
+  flag keys_add_providerKind '--kind <KIND>' 'Hardware provider kind.'
+  flag keys_add_authMode '--mode <MODE>' 'Authorization mode.'
+  flag keys_add_verify '--verify <VERIFY>' 'Verification policy.'
+  flag keys_add_useKey '--use <USE>…' 'Repeat for each permitted key use.'
+  flag keys_add_piv '--piv' 'Shorthand for --kind piv.'
+  keys_add -> keys_add_name
+  keys_add -> keys_add_providerKind
+  keys_add -> keys_add_authMode
+  keys_add -> keys_add_verify
+  keys_add -> keys_add_useKey
+  keys_add -> keys_add_piv
+
+  command keys_algorithms 'algorithms' 'List key algorithms, supported operations, and device requirements.'
+
+  command keys_get 'get' 'Show key status, source, and public information.'
+  argument keys_get_name '<NAME>'
+  keys_get -> keys_get_name
+
+  command keys_provision 'provision' 'Create configured machine keys.'
+  argument keys_provision_name '[NAME]' 'Omit to provision all configured keys.'
+  flag keys_provision_yes '--yes' 'Approve machine key algorithm rotations without prompting.'
+  alias keys_provision_y '-y'
+  keys_provision -> keys_provision_name
+  keys_provision -> keys_provision_yes
+  keys_provision_y -> keys_provision_yes 'alias of'
+
+  command keys_rebuild 'rebuild' 'Replace a key generation and preserve the old decryption key.'
+  argument keys_rebuild_name '[NAME]' 'Omit to rebuild all active registered keys.'
+  flag keys_rebuild_authMode '--mode <MODE>' 'Change the authorization mode.'
+  flag keys_rebuild_yes '--yes' 'Skip confirmation of alias replacement.'
+  alias keys_rebuild_y '-y'
+  keys_rebuild -> keys_rebuild_name
+  keys_rebuild -> keys_rebuild_authMode
+  keys_rebuild -> keys_rebuild_yes
+  keys_rebuild_y -> keys_rebuild_yes 'alias of'
+
+  command keys_sync 'sync' 'Write missing or outdated public-key files.'
+
+  command keys_remove 'remove' 'Delete a key from the registry, public files, and key store.'
+  argument keys_remove_name '<NAME>'
+  flag keys_remove_yes '--yes' 'Skip confirmation.'
+  alias keys_remove_y '-y'
+  keys_remove -> keys_remove_name
+  keys_remove -> keys_remove_yes
+  keys_remove_y -> keys_remove_yes 'alias of'
+
+  command keys_purge 'purge' 'Delete registered keys and public files; preserve source configs.'
+  flag keys_purge_yes '--yes' 'Skip confirmation.'
+  alias keys_purge_y '-y'
+  keys_purge -> keys_purge_yes
+  keys_purge_y -> keys_purge_yes 'alias of'
+
+  command keys_help 'help'
+  argument keys_help_path '[COMMAND]…'
+  keys_help -> keys_help_path
+
+  branchCommand providers 'providers' 'List and provision hardware identities.'
+  commandAlias providers_algorithms 'algorithms'
+  providers -> providers_algorithms
+  providers -> providers_list
+  providers -> providers_provision
+  providers -> providers_help
+  providers_algorithms -> keys_algorithms 'alias of'
+
+  command providers_list 'list' 'Show configured provider identities and provisioning status.'
+
+  command providers_provision 'provision' 'Set up pending PIV identities.'
+  argument providers_provision_name '[NAME]' 'Provision only this identity.'
+  providers_provision -> providers_provision_name
+
+  command providers_help 'help'
+  argument providers_help_path '[COMMAND]…'
+  providers_help -> providers_help_path
+
+  branchCommand secrets 'secrets' 'Manage multi-recipient secrets.'
+  flag secrets_globalScope '--global' 'Use only the user secrets.toml.'
+  flag secrets_secretsFile '--secrets <SECRETS>' 'Use only this secrets file.'
+  flag secrets_identity '--identity <IDENTITY>' 'Select the decryption key.'
+  flag secrets_profile '--profile <PROFILE>' 'Select the secrets profile (default: default).'
+  alias secrets_g '-g'
+  alias secrets_s '-s'
+  alias secrets_file '--file'
+  alias secrets_i '-i'
+  alias secrets_p '-p'
+  commandAlias secrets_x 'x'
+  secrets -> secrets_globalScope
+  secrets -> secrets_secretsFile
+  secrets -> secrets_identity
+  secrets -> secrets_profile
+  secrets_g -> secrets_globalScope 'alias of'
+  secrets_s -> secrets_secretsFile 'alias of'
+  secrets_file -> secrets_secretsFile 'alias of'
+  secrets_i -> secrets_identity 'alias of'
+  secrets_p -> secrets_profile 'alias of'
+  secrets -> secrets_enroll
+  secrets -> secrets_exec
+  secrets -> secrets_x
+  secrets_x -> secrets_exec 'alias of'
+  secrets -> secrets_get
+  secrets -> secrets_list
+  secrets -> secrets_pivRecipients
+  secrets -> secrets_recipients
+  secrets -> secrets_reencrypt
+  secrets -> secrets_remove
+  secrets -> secrets_reset
+  secrets -> secrets_set
+  secrets -> secrets_help
+
+  command secrets_enroll 'enroll' 'Enroll a key and add its recipient to this profile.'
+  argument secrets_enroll_key '[KEY]'
+  flag secrets_enroll_name '--name <NAME>' 'Public recipient alias (defaults to the local key name).'
+  secrets_enroll -> secrets_enroll_key
+  secrets_enroll -> secrets_enroll_name
+
+  command secrets_exec 'exec' 'Execute a command with secrets in its environment.'
+  flag secrets_exec_bundle '--bundle <BUNDLE>…' 'Repeat the flag or separate bundle names with commas.'
+  alias secrets_exec_b '-b'
+  alias secrets_exec_bundles '--bundles'
+  argument secrets_exec_args '[ARGS]…' 'Optional NAME or SOURCE:DEST bindings, then -- and the command with its arguments.'
+  secrets_exec -> secrets_exec_bundle
+  secrets_exec_b -> secrets_exec_bundle 'alias of'
+  secrets_exec_bundles -> secrets_exec_bundle 'alias of'
+  secrets_exec -> secrets_exec_args
+
+  command secrets_get 'get' 'Decrypt one secret to stdout.'
+  argument secrets_get_name '<NAME>'
+  secrets_get -> secrets_get_name
+
+  command secrets_list 'list' 'List names and recipients without decrypting.'
+
+  command secrets_pivRecipients 'piv-recipients' 'Read public recipient bindings from eligible macOS PIV keys.'
+
+  branchCommand secrets_recipients 'recipients' 'Manage public recipients.'
+  secrets_recipients -> secrets_recipients_list
+  secrets_recipients -> secrets_recipients_add
+  secrets_recipients -> secrets_recipients_remove
+  secrets_recipients -> secrets_recipients_help
+
+  command secrets_recipients_list 'list' 'List public recipients.'
+
+  command secrets_recipients_add 'add' 'Add a named public recipient.'
+  argument secrets_recipients_add_name '<NAME>' 'First: recipient name.'
+  argument secrets_recipients_add_publicKey '<PUBLIC_KEY>' 'Second: public key.'
+  secrets_recipients_add -> secrets_recipients_add_name
+  secrets_recipients_add -> secrets_recipients_add_publicKey
+
+  command secrets_recipients_remove 'remove' 'Remove a named recipient.'
+  argument secrets_recipients_remove_name '<NAME>'
+  secrets_recipients_remove -> secrets_recipients_remove_name
+
+  command secrets_recipients_help 'help'
+  argument secrets_recipients_help_path '[COMMAND]…'
+  secrets_recipients_help -> secrets_recipients_help_path
+
+  command secrets_reencrypt 'reencrypt' 'Re-encrypt active-file secrets to the current recipients.'
+
+  command secrets_remove 'remove' 'Remove a secret from the active file.'
+  argument secrets_remove_name '<NAME>'
+  secrets_remove -> secrets_remove_name
+
+  command secrets_reset 'reset' 'Re-enter and encrypt one or all active-file secrets.'
+  argument secrets_reset_name '[NAME]'
+  flag secrets_reset_fromEnv '--from-env <FROM_ENV>' 'Read the replacement from an environment variable; requires NAME.'
+  flag secrets_reset_yes '--yes' 'Skip replacement confirmation.'
+  alias secrets_reset_y '-y'
+  secrets_reset -> secrets_reset_name
+  secrets_reset -> secrets_reset_fromEnv
+  secrets_reset -> secrets_reset_yes
+  secrets_reset_y -> secrets_reset_yes 'alias of'
+
+  command secrets_set 'set' 'Set an encrypted secret.'
+  argument secrets_set_name '[NAME]'
+  flag secrets_set_fromFile '--from-file <FROM_FILE>'
+  flag secrets_set_fromStdin '--from-stdin'
+  secrets_set -> secrets_set_name
+  secrets_set -> secrets_set_fromFile
+  secrets_set -> secrets_set_fromStdin
+
+  command secrets_help 'help'
+  argument secrets_help_path '[COMMAND]…'
+  secrets_help -> secrets_help_path
+
+  branchCommand service 'service' 'Manage the per-user login service.'
+  service -> service_install
+  service -> service_uninstall
+  service -> service_status
+  service -> service_restart
+  service -> service_help
+
+  command service_install 'install'
+
+  command service_uninstall 'uninstall'
+
+  command service_status 'status'
+
+  command service_restart 'restart'
+
+  command service_help 'help'
+  argument service_help_path '[COMMAND]…'
+  service_help -> service_help_path
+
+  command shell 'shell' 'Start a Git/SSH shell with a temporary foreground agent.'
+  argument shell_name '<NAME>' 'Provisioned signing and SSH key.'
+  flag shell_shellPath '--shell <SHELL>' 'Shell executable (defaults to SHELL).'
+  flag shell_commandLine '--command <COMMAND>' 'Run a command instead of an interactive session.'
+  flag shell_capture '--capture <CAPTURE>' 'Save macOS request snapshots in this directory.'
+  shell -> shell_name
+  shell -> shell_shellPath
+  shell -> shell_commandLine
+  shell -> shell_capture
+
+  branchCommand wrappers 'wrappers' 'Manage directory-aware command wrappers.'
+  wrappers -> wrappers_activate
+  wrappers -> wrappers_active
+  wrappers -> wrappers_add
+  wrappers -> wrappers_deactivate
+  wrappers -> wrappers_list
+  wrappers -> wrappers_reset
+  wrappers -> wrappers_run
+  wrappers -> wrappers_help
+
+  command wrappers_activate 'activate' 'Pin a wrapper for this shell.'
+  argument wrappers_activate_name '<NAME>' 'NAME or NAME:ALIAS.'
+  wrappers_activate -> wrappers_activate_name
+
+  command wrappers_active 'active' 'Print active wrapper names for the shell hook.'
+
+  command wrappers_add 'add' 'Add a wrapper to a secrets file.'
+  argument wrappers_add_name '<NAME>'
+  flag wrappers_add_cmd '--cmd <CMD>'
+  flag wrappers_add_profile '--profile <PROFILE>'
+  flag wrappers_add_secrets '--secrets <SECRETS>…' 'Repeat to specify multiple secrets.'
+  flag wrappers_add_bundles '--bundles <BUNDLES>…' 'Repeat to specify multiple bundles.'
+  flag wrappers_add_arg '--arg <ARG>…' 'Repeat to specify multiple arguments.'
+  flag wrappers_add_noAuto '--no-auto'
+  flag wrappers_add_file '--file <FILE>'
+  flag wrappers_add_globalScope '--global'
+  alias wrappers_add_g '-g'
+  wrappers_add -> wrappers_add_name
+  wrappers_add -> wrappers_add_cmd
+  wrappers_add -> wrappers_add_profile
+  wrappers_add -> wrappers_add_secrets
+  wrappers_add -> wrappers_add_bundles
+  wrappers_add -> wrappers_add_arg
+  wrappers_add -> wrappers_add_noAuto
+  wrappers_add -> wrappers_add_file
+  wrappers_add -> wrappers_add_globalScope
+  wrappers_add_g -> wrappers_add_globalScope 'alias of'
+
+  command wrappers_deactivate 'deactivate' 'Suppress an exposed wrapper name for this shell.'
+  argument wrappers_deactivate_name '<NAME>'
+  wrappers_deactivate -> wrappers_deactivate_name
+
+  command wrappers_list 'list' 'List visible definitions and session overrides.'
+
+  command wrappers_reset 'reset' 'Clear pins and suppressions for this shell.'
+
+  command wrappers_run 'run' 'Invoke an active wrapper.'
+  argument wrappers_run_name '<NAME>' 'First: wrapper name.'
+  argument wrappers_run_args '[ARGS]…' 'Remaining arguments passed to the wrapper.'
+  wrappers_run -> wrappers_run_name
+  wrappers_run -> wrappers_run_args
+
+  command wrappers_help 'help'
+  argument wrappers_help_path '[COMMAND]…'
+  wrappers_help -> wrappers_help_path
+
+}
+
+views {
+  view index {
+    title 'seccy CLI'
+    description 'Follow arrows from seccy through its commands and subcommands. Aliases point to their canonical commands.'
+    include * where kind is cli or kind is branchCommand or kind is command or kind is commandAlias
+    autoLayout LeftRight ortho
+  }
+}
