@@ -9,8 +9,8 @@ accepted. Physical-device validation is pending.
 
 ## Set up a token
 
-On your trusted enrollment Mac, insert the token and run `seccy providers add
-yubikey1 --piv`. Seccy identifies the token and asks before attaching an
+On your trusted enrollment Mac, insert the token and run `seccy keys add
+yubikey1 --kind piv` (`--piv` is shorthand for `--kind piv`). Seccy identifies the token and asks before attaching an
 existing eligible key. If slot `9d` is empty, it asks before generating a
 P-256 key on the token with PIN Always and Touch Always. Both prompts default
 to **No**. An incompatible or unreadable slot is never overwritten.

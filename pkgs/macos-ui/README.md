@@ -3,7 +3,7 @@
 SwiftUI presentation with a small C ABI bridge to the Rust agent. Requires macOS
 12+ and a full Xcode installation to build. Linux builds skip Swift entirely.
 
-## Enable the experimental prompt
+## Authorization prompt
 
 The prompt header shows the nearest bundled application in the observed process
 chain, the Git action, and the hosting provider. GitHub, GitLab, and Bitbucket
@@ -29,19 +29,6 @@ by the CLI, the SHA-256 fingerprint of the encrypted definition, and the
 recipient key fingerprints (with configured aliases when available). Use the
 list button to browse all requested secrets. When the two-line preview
 overflows, its count badge and ellipsis open that list directly.
-
-The default remains Apple's built-in authentication window and the original
-plain-text reason. To opt in, add this to `~/.config/seccy/config.toml` (or the
-corresponding `$XDG_CONFIG_HOME/seccy/config.toml`), then restart the agent:
-
-```toml
-[experimental]
-macos_ui = true
-```
-
-Omitting the setting or setting it to false preserves the old prompt and CLI
-execution path. The setting is read at process startup. Previewing the gallery
-does not change it.
 
 ## Development
 
@@ -150,15 +137,15 @@ is another option for a future deployment-target upgrade.
 
 ## Request lifecycle and security
 
-When experimental UI is enabled, the CLI owns the AppKit event loop on its main thread and runs Rust command work
+On macOS, the CLI owns the AppKit event loop on its main thread and runs Rust command work
 on a worker. Rust serializes authorization through completion of the associated
 key operation, so concurrent socket requests cannot overlap modal panels.
 Request JSON contains display metadata only, never secret values or private keys.
 SwiftUI uses literal Text values, not Markdown parsed from caller-controlled data.
 Executable control/bidirectional characters are escaped. Long detail text scrolls.
 
-Swift creates a fresh LAContext with reuse duration zero and no password fallback.
-The live fingerprint view is bound to it. Only a successful biometric callback
+Swift creates a fresh LAContext with reuse duration zero. Password fallback is available only when every requested key generation is pinned to `user-presence`.
+The live fingerprint view is bound to it. Only a successful authentication callback
 transfers a retained context to Rust. Cancel, close, a 120-second timeout, malformed
 input, and unavailable biometrics cannot return an authorized context. Stale and
 duplicate callbacks are ignored. Rust attaches the context to Security.framework
@@ -198,7 +185,7 @@ or biometric hardware behavior.
 
 ## Native notifications
 
-Notifications are enabled independently of `experimental.macos_ui`. The Rust
+The Rust
 backend calls the shared Swift UserNotifications service, preserving the existing
 notification text. The gallery calls that same service. It installs a retained
 notification delegate before launch, registers the bundle for direct terminal
@@ -223,7 +210,7 @@ Critical alerts require Apple's special entitlement and user permission.
 
 ## Shared copy
 
-Experimental prompt and notification wording lives in
+Prompt and notification wording lives in
 [`../ui/locales/en-US/seccy.ftl`](../ui/locales/en-US/seccy.ftl), formatted by
 Rust's Fluent implementation. The legacy builtin prompt copy remains unchanged.
 The gallery's labels, requests, and notification examples are generated from the

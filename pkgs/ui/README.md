@@ -25,7 +25,7 @@ cargo insta test -p seccy_ui --review --test prompt
 
 ## Copy
 
-`locales/en-US/seccy.ftl` owns the experimental native UI and notification copy.
+`locales/en-US/seccy.ftl` owns the native UI and notification copy.
 The crate uses `fluent-bundle`, has no UI or key-store dependency, and can be called
 by a future GTK frontend directly. Only English is shipped for now; there is no
 language selector or runtime locale negotiation yet.

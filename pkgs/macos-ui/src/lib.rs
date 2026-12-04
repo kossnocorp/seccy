@@ -155,23 +155,18 @@ mod native {
     use super::Request;
     use anyhow::{Context, Result};
     use objc2::rc::Retained;
-    use objc2_foundation::NSString;
     use objc2_local_authentication::LAContext;
     use std::{
         ffi::{CString, c_char, c_void},
-        sync::{
-            Mutex, MutexGuard,
-            atomic::{AtomicBool, Ordering},
-        },
+        sync::{Mutex, MutexGuard},
     };
 
     static AUTHORIZATION: Mutex<()> = Mutex::new(());
-    static CUSTOM_UI: AtomicBool = AtomicBool::new(false);
     unsafe extern "C" {
         fn seccy_notifications_configure();
         fn seccy_notify(title: *const c_char, body: *const c_char) -> i32;
         fn seccy_ui_run(entry: extern "C" fn());
-        fn seccy_ui_authenticate(request: *const c_char) -> *mut c_void;
+        fn seccy_ui_authenticate(request: *const c_char, allows_password: bool) -> *mut c_void;
         fn seccy_ui_capture(
             request: *const c_char,
             directory: *const c_char,
@@ -180,7 +175,6 @@ mod native {
     }
 
     /// Install the native notification delegate without requesting permission.
-    /// Independent of the experimental authentication UI setting.
     pub fn configure_notifications() {
         unsafe { seccy_notifications_configure() };
     }
@@ -205,12 +199,6 @@ mod native {
 
     /// Run on the process main thread. The entry point runs on a worker and must exit.
     pub fn run(entry: extern "C" fn()) {
-        CUSTOM_UI.store(true, Ordering::Release);
-        run_capture(entry);
-    }
-
-    /// Keep AppKit available for icon snapshots without changing system prompts.
-    pub fn run_capture(entry: extern "C" fn()) {
         unsafe { seccy_ui_run(entry) };
     }
 
@@ -229,7 +217,7 @@ mod native {
     /// A fresh context bound to one operation or explicit batch; never cached.
     pub struct Authorization(
         Retained<LAContext>,
-        #[allow(dead_code)] Option<MutexGuard<'static, ()>>,
+        #[allow(dead_code)] MutexGuard<'static, ()>,
     );
     impl Authorization {
         pub fn context(&self) -> &LAContext {
@@ -243,27 +231,20 @@ mod native {
         }
     }
 
-    pub fn authenticate(request: &Request) -> Result<Authorization> {
-        if !CUSTOM_UI.load(Ordering::Acquire) {
-            // Preserve the original system prompt and its exact plain-text reason.
-            // Security.framework starts authentication during the key operation.
-            let context = unsafe { LAContext::new() };
-            unsafe {
-                context.setLocalizedReason(&NSString::from_str(&request.details));
-                context.setTouchIDAuthenticationAllowableReuseDuration(0.0);
-            }
-            return Ok(Authorization(context, None));
-        }
+    pub fn authenticate(request: &Request, allows_password: bool) -> Result<Authorization> {
         let guard = AUTHORIZATION
             .lock()
             .map_err(|_| anyhow::anyhow!("authorization lock poisoned"))?;
         let json = CString::new(serde_json::to_string(request)?)?;
         // Swift transfers one retained LAContext after its modal UI has finished.
         // No Swift callback accesses it after transfer. Rust owns it until drop.
-        let context =
-            unsafe { Retained::from_raw(seccy_ui_authenticate(json.as_ptr()).cast::<LAContext>()) }
-                .context("authorization cancelled, unavailable, or timed out")?;
-        Ok(Authorization(context, Some(guard)))
+        let context = unsafe {
+            Retained::from_raw(
+                seccy_ui_authenticate(json.as_ptr(), allows_password).cast::<LAContext>(),
+            )
+        }
+        .context("authorization cancelled, unavailable, or timed out")?;
+        Ok(Authorization(context, guard))
     }
     #[cfg(test)]
     mod tests {
@@ -273,55 +254,6 @@ mod native {
         fn unbundled_notification_reports_error_without_system_prompt() {
             let error = notify("seccy: test", "No key operation").unwrap_err();
             assert!(error.to_string().contains("signed bundled executable"));
-        }
-
-        #[test]
-        fn default_context_preserves_original_system_prompt_reason() {
-            let details = "Approve the git commit?\n\nThe process chain Terminal → git commit wants to use the work key to sign a Git commit.";
-            let authorization = authenticate(&Request {
-                presentation: seccy_ui::prompt::Prompt::new(
-                    &seccy_ui::Operation::GitCommit,
-                    vec![],
-                    None,
-                    &["work".into()],
-                ),
-                diagnostics: "{}".into(),
-                details: details.into(),
-                content: seccy_ui::Content::default(),
-                pid_label: crate::pid_label(123),
-                key: "work".into(),
-                fingerprint: "sample".into(),
-                key_info: vec![],
-                secret_info: vec![],
-                executable: "/usr/bin/git".into(),
-                pid: 123,
-                processes: vec![],
-                ancestry_interruption: None,
-                header: seccy_ui::Activity {
-                    operation: seccy_ui::Operation::GitCommit,
-                    key: "work".into(),
-                    chain: "git".into(),
-                    directory: None,
-                    warnings: vec![],
-                }
-                .header("git"),
-                app_pid: 123,
-                working_directory: None,
-            })
-            .unwrap();
-            unsafe {
-                assert_eq!(
-                    authorization.context().localizedReason().to_string(),
-                    details
-                );
-                assert_eq!(
-                    authorization
-                        .context()
-                        .touchIDAuthenticationAllowableReuseDuration(),
-                    0.0
-                );
-                assert!(authorization.context().localizedFallbackTitle().is_none());
-            }
         }
     }
 }

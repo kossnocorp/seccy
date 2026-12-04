@@ -34,6 +34,48 @@ fn ok(output: Output) -> Value {
     assert!(output.status.success(), "{output:?}");
     serde_json::from_slice(&output.stdout).unwrap()
 }
+
+#[test]
+fn key_specifier_conflicts_are_rejected_before_registration() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("custom.toml");
+    for (flags, error) in [
+        (vec!["--kind", "secure-enclave", "--piv"], "--piv conflicts"),
+        (
+            vec!["--kind", "piv", "--use", "ssh-sign"],
+            "direct PIV supports only",
+        ),
+        (
+            vec!["--piv", "--use", "secrets", "--use", "ssh-auth"],
+            "direct PIV supports only",
+        ),
+        (
+            vec![
+                "--kind",
+                "secure-enclave",
+                "--mode",
+                "notify",
+                "--verify",
+                "user-presence",
+            ],
+            "notify mode does not accept verify",
+        ),
+    ] {
+        let out = cmd(dir.path())
+            .args(["keys", "add", "candidate", "--json", "-c"])
+            .arg(&config)
+            .args(flags)
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        let response: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert!(
+            response["error"].as_str().unwrap().contains(error),
+            "{response}"
+        );
+        assert!(!config.exists());
+    }
+}
 fn initialize(dir: &Path) -> String {
     let public = envelope::from_identity(&identity()).unwrap();
     ok(cmd(dir)

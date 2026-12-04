@@ -38,6 +38,15 @@
 - [x] Add Secure Enclave ML-KEM-768 and ML-KEM-1024 secrets recipients, per-generation algorithm pinning and confirmed rotation. See [secrets key algorithms](docs/providers.md#secrets-key-algorithms).
 - [ ] Add portable hardware identities for macOS secrets, initially targeting direct PIV P-256 key agreement with on-device generation, PIN Always and Touch Always. FIDO-only devices are outside this first release.
 
+### Recipient enrollment and re-encryption
+
+- [ ] Add recipient status to `seccy secrets list`. Compare each secret’s encrypted recipients with the configured recipients for its profile. Show which secrets need re-encryption and which recipients are missing; say explicitly when all secrets are up to date.
+- [ ] Add `seccy secrets enroll <key> --name my-teammate --share` so a teammate can request enrollment without already having access to the secrets:
+  1. Resolve the new recipient’s public key binding and include the supplied name and identifying fingerprint in the enrollment request.
+  2. Encrypt the request for the profile’s existing recipients and encode it as a shell-safe payload.
+  3. Print `seccy secrets enroll --apply <encoded-secrets-enroll-payload>` with instructions to send the command to any existing recipient by email or chat.
+  4. When an existing recipient runs the command, decrypt the request and show the proposed name and fingerprint for verification. On confirmation, add the recipient and re-encrypt the affected secrets in one atomic update, preserving existing recipients’ access.
+
 ### Portable-key bootstrap workflow
 
 - [x] Support `seccy provision NAME` to provision just the configured machine key, independently of recipient enrollment.

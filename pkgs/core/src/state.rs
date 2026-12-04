@@ -240,6 +240,7 @@ impl State {
             );
         }
         Ok(identity.map(|mut i| {
+            i.allows_password = record.pinned_policy().verify.as_deref() == Some("user-presence");
             i.uses = uses;
             i.display_name = record.display_name.clone();
             i.with_name(name).with_email(record.email.as_deref())

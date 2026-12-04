@@ -512,7 +512,8 @@ fn authentication_context(
         eprintln!("Seccy request capture failed: {error:#}");
     }
     if mode == Mode::Prompt {
-        seccy_macos_ui::authenticate(&request).map(Some)
+        let allows_password = !keys.is_empty() && keys.iter().all(|key| key.allows_password);
+        seccy_macos_ui::authenticate(&request, allows_password).map(Some)
     } else {
         Ok(None)
     }

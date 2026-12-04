@@ -1734,7 +1734,6 @@ version = "0.14.0"
 dependencies = [
  "anyhow",
  "objc2",
- "objc2-foundation",
  "objc2-local-authentication",
  "seccy_ui",
  "serde",

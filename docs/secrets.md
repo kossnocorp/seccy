@@ -24,7 +24,7 @@ seccy s exec DATABASE_URL -- ./application
 `enroll` without a key enrolls every key in your root-level `identity` setting in order. With
 no defaults it offers eligible configured keys and built-in Touch ID: one is
 selected automatically; for several, toggle choices with Space and confirm
-with Enter. Register each PIV identity once with `seccy providers add yubikey1
+with Enter. Register each PIV identity once with `seccy keys add yubikey1
 --piv`, then use `seccy s enroll yubikey1` per project. A connected token or
 an alias already present in a secrets file cannot by itself authorize enrollment. Insert each selected
 token when requested; enrollment saves the recipient file once after all

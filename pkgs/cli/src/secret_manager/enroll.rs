@@ -158,7 +158,7 @@ pub(super) fn run(
     for name in &targets {
         ensure!(
             name == "touchid" || keys.keys.contains_key(name),
-            "unconfigured enrollment identity {name}; register it with seccy providers add {name} --piv or configure a machine key first"
+            "unconfigured enrollment identity {name}; register it with seccy keys add {name} --piv or configure a machine key first"
         );
     }
     let mut rows = vec![];

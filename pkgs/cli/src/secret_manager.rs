@@ -8,7 +8,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD as B64};
-pub(crate) use register::{attach_piv, register_piv};
+pub(crate) use register::{attach_piv, attach_piv_locked};
 use seccy_core::{Mode, envelope, state::State, storage::Paths};
 use serde_json::json;
 use sha2::{Digest, Sha256};

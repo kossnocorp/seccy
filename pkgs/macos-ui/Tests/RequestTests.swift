@@ -104,6 +104,7 @@ final class SecretPreviewTests: XCTestCase {
 
 private final class TestBiometricContext: LAContext {
     var evaluations = 0
+    var evaluatedPolicy: LAPolicy?
     var invalidated = false
     var reply: ((Bool, Error?) -> Void)?
     var onEvaluate: (() -> Void)?
@@ -111,6 +112,7 @@ private final class TestBiometricContext: LAContext {
     override func evaluatePolicy(_ policy: LAPolicy, localizedReason: String,
                                  reply: @escaping (Bool, Error?) -> Void) {
         evaluations += 1
+        evaluatedPolicy = policy
         self.reply = reply
         onEvaluate?()
     }
@@ -118,6 +120,19 @@ private final class TestBiometricContext: LAContext {
 }
 
 final class PromptActivationTests: XCTestCase {
+    func testPasswordFallbackRequiresExplicitUserPresencePolicy() {
+        for allowsPassword in [false, true] {
+            let context = TestBiometricContext()
+            let controller = PromptController(request: .signing, allowsPassword: allowsPassword,
+                                              makeContext: { context }, focused: { true })
+            controller.authenticate()
+            controller.fingerprintAppeared(context)
+            flushMainQueue()
+            XCTAssertEqual(context.evaluatedPolicy, allowsPassword ? .deviceOwnerAuthentication : .deviceOwnerAuthenticationWithBiometrics)
+            controller.cancel()
+        }
+    }
+
     func testFullPromptStartsAndCompletesFromMainQueueWithoutClicks() {
         let context = TestBiometricContext()
         context.onEvaluate = { [weak context] in context?.reply?(true, nil) }

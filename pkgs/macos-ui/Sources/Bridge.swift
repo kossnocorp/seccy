@@ -179,15 +179,17 @@ final class PromptController: NSObject, ObservableObject, NSWindowDelegate {
     private var lostFocusDuringAttempt = false
     private var mountedContext: ObjectIdentifier?
     private let makeContext: () -> LAContext
+    private let policy: LAPolicy
     private let focused: (() -> Bool)?
     private var activationObserver: NSObjectProtocol?
     private var completion: ((LAContext?) -> Void)?
     private var previousApplication: NSRunningApplication?
 
-    init(request: AuthorizationRequest, makeContext: @escaping () -> LAContext = { LAContext() },
+    init(request: AuthorizationRequest, allowsPassword: Bool = false, makeContext: @escaping () -> LAContext = { LAContext() },
          focused: (() -> Bool)? = nil) {
         self.request = request
         self.makeContext = makeContext
+        policy = allowsPassword ? .deviceOwnerAuthentication : .deviceOwnerAuthenticationWithBiometrics
         self.focused = focused
         super.init()
         activationObserver = NotificationCenter.default.addObserver(
@@ -234,7 +236,7 @@ final class PromptController: NSObject, ObservableObject, NSWindowDelegate {
         context?.invalidate()
         let fresh = makeContext()
         fresh.touchIDAuthenticationAllowableReuseDuration = 0
-        fresh.localizedFallbackTitle = ""
+        if policy == .deviceOwnerAuthenticationWithBiometrics { fresh.localizedFallbackTitle = "" }
         pending = true
         mountedContext = nil
         // Mount the visible native widget before starting evaluation.
@@ -261,7 +263,7 @@ final class PromptController: NSObject, ObservableObject, NSWindowDelegate {
               mountedContext == ObjectIdentifier(context) else { return }
         pending = false
         var error: NSError?
-        guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error) else {
+        guard context.canEvaluatePolicy(policy, error: &error) else {
             UITrace.event("prompt.unavailable", ["code": String(error?.code ?? 0)])
             state = .unavailable
             return
@@ -269,7 +271,7 @@ final class PromptController: NSObject, ObservableObject, NSWindowDelegate {
         guard let current = session.beginAttempt() else { return }
         lostFocusDuringAttempt = false
         UITrace.event("prompt.evaluate", ["context": UITrace.id(context)])
-        context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: request.title) { [weak self] success, error in
+        context.evaluatePolicy(policy, localizedReason: request.title) { [weak self] success, error in
             DispatchQueue.main.async {
                 guard let self = self, self.session.acceptResult(current, success: success) else { return }
                 UITrace.event("prompt.reply", ["success": String(success), "code": String((error as NSError?)?.code ?? 0)])
@@ -441,7 +443,7 @@ public func seccyUIRun(_ entry: @escaping @convention(c) () -> Void) {
 }
 
 @_cdecl("seccy_ui_authenticate")
-public func seccyUIAuthenticate(_ json: UnsafePointer<CChar>) -> UnsafeMutableRawPointer? {
+public func seccyUIAuthenticate(_ json: UnsafePointer<CChar>, _ allowsPassword: Bool) -> UnsafeMutableRawPointer? {
     guard !Thread.isMainThread,
           let data = String(cString: json).data(using: .utf8),
           let request = try? JSONDecoder().decode(AuthorizationRequest.self, from: data) else { return nil }
@@ -451,7 +453,7 @@ public func seccyUIAuthenticate(_ json: UnsafePointer<CChar>) -> UnsafeMutableRa
     var result: LAContext?
     DispatchQueue.main.async {
         autoreleasepool {
-            let controller = PromptController(request: request)
+            let controller = PromptController(request: request, allowsPassword: allowsPassword)
             controller.start { context in
                 result = context
                 finished.signal()

@@ -36,6 +36,7 @@ fn caller() -> Caller {
 }
 fn identity() -> Identity {
     Identity {
+        allows_password: false,
         name: "work".into(),
         storage_id: "work".into(),
         uses: None,

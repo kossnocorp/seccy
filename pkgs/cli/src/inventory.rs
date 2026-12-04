@@ -114,6 +114,53 @@ mod tests {
 
     #[test]
     #[cfg(target_os = "macos")]
+    fn keys_add_persists_and_provisions_only_the_requested_policy() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut paths = Paths::resolve(Some(dir.path()), |_| None).unwrap();
+        paths.config = dir.path().join("custom.toml");
+        let original = "# keep this comment\n[keys.unrelated]\nuse='ssh-auth'\n";
+        fs::write(&paths.config, original).unwrap();
+        let store = Generations(Store::default());
+        let output = crate::Output::new(false, None, None, None).unwrap();
+        let mut args = crate::AddKeyArgs {
+            name: "password-test".into(),
+            kind: Some("secure-enclave".into()),
+            mode: Some("prompt".into()),
+            verify: Some("user-presence".into()),
+            uses: vec!["ssh-sign".into()],
+            piv: false,
+        };
+        crate::keys::add(&store, &args, &paths, &output).unwrap();
+        let saved = fs::read_to_string(&paths.config).unwrap();
+        assert!(saved.contains(original));
+        let config = Config::load(&paths.config).unwrap();
+        let state = State::load(&paths).unwrap();
+        assert_eq!(state.keys.len(), 1);
+        let record = &state.keys["password-test"];
+        assert_eq!(
+            record.policy,
+            Some(config.resolve("password-test").unwrap())
+        );
+        assert_eq!(
+            record.pinned_policy().verify.as_deref(),
+            Some("user-presence")
+        );
+        assert_eq!(
+            record.uses.as_ref().unwrap().0,
+            [seccy_core::config::Use::SshSign]
+        );
+        crate::keys::add(&store, &args, &paths, &output).unwrap();
+        args.verify = Some("biometry-any".into());
+        assert!(crate::keys::add(&store, &args, &paths, &output).is_err());
+        assert_eq!(
+            State::load(&paths).unwrap().keys["password-test"].fingerprint,
+            record.fingerprint
+        );
+        assert_eq!(fs::read_to_string(&paths.config).unwrap(), saved);
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
     fn verification_is_pinned_and_rebuild_reads_new_policy() {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::resolve(Some(dir.path()), |_| None).unwrap();

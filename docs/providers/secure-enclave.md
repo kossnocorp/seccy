@@ -14,6 +14,19 @@ Use the signed Seccy app on macOS 12 or later, on Apple silicon or a Secure
 Enclave-equipped Intel Mac. Use a logged-in GUI session and enroll Touch ID for
 biometric verification. There is no private-key import or software fallback.
 
+To configure and provision a signing key in one step:
+
+```sh
+seccy keys add password-test --kind secure-enclave --mode prompt --verify user-presence --use ssh-sign
+```
+
+This writes `[keys.password-test]` to the key config (`-c PATH` to select it)
+and provisions only that key. Omit `--verify` for the biometric default on a
+new prompt key. Repeat `--use` to specify multiple uses. Repeating the command
+reuses a matching key; it does not change an existing key’s policy.
+
+Alternatively, declare keys in TOML:
+
 ```toml
 [keys.signing]
 kind = "secure-enclave"

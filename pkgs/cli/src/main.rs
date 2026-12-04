@@ -15,6 +15,8 @@ mod gh;
 mod glab;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod inventory;
+#[cfg(target_os = "macos")]
+mod keys;
 mod logging;
 mod output;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -79,7 +81,9 @@ struct App {
 enum Commands {
     /// Inspect the effective configuration and provider resolution without hardware access
     Config(ConfigArgs),
-    /// List, register, and provision configured hardware identities
+    /// Register hardware keys
+    Keys(KeysArgs),
+    /// List and provision configured hardware identities
     Providers(ProviderArgs),
     /// Manage multi-recipient secrets (macOS Secure Enclave and PIV)
     #[usage(alias = "s")]
@@ -152,14 +156,36 @@ enum ProviderCommand {
     List(Empty),
     /// Set up pending PIV identities (or just NAME)
     Provision(PortableProvisionArgs),
-    /// Set up a hardware identity and record its public binding
-    Add(AddProviderArgs),
 }
 
 #[derive(Args)]
-struct AddProviderArgs {
+struct KeysArgs {
+    #[usage(subcommand)]
+    command: KeysCommand,
+}
+
+#[derive(Subcommands)]
+enum KeysCommand {
+    /// Configure and provision a named hardware key
+    Add(AddKeyArgs),
+}
+
+#[derive(Args)]
+struct AddKeyArgs {
     name: String,
-    /// Attach or generate a macOS PIV secrets key (slot 9d)
+    /// Hardware provider kind (secure-enclave or piv on macOS)
+    #[usage(long)]
+    kind: Option<String>,
+    /// Authorization mode: prompt or notify
+    #[usage(long)]
+    mode: Option<String>,
+    /// Verification policy, such as user-presence or biometry-any
+    #[usage(long)]
+    verify: Option<String>,
+    /// Permitted key use, such as ssh-sign or secrets (repeatable)
+    #[usage(long = "use", var)]
+    uses: Vec<String>,
+    /// Shorthand for --kind piv (macOS PIV secrets key, slot 9d)
     #[usage(long)]
     piv: bool,
 }
@@ -360,20 +386,11 @@ fn emit(output: &Output, value: serde_json::Value, text: &str) -> Result<()> {
 
 fn main() {
     #[cfg(target_os = "macos")]
-    seccy_macos_ui::configure_notifications();
-    #[cfg(target_os = "macos")]
-    if seccy_core::storage::Paths::from_env()
-        .and_then(|paths| Config::load(&paths.config))
-        .is_ok_and(|config| config.experimental.macos_ui)
     {
+        seccy_macos_ui::configure_notifications();
         seccy_macos_ui::run(cli_entry);
-        return;
     }
-    #[cfg(target_os = "macos")]
-    if std::env::var("SECCY_CAPTURE_DIR").is_ok_and(|path| !path.is_empty()) {
-        seccy_macos_ui::run_capture(cli_entry);
-        return;
-    }
+    #[cfg(not(target_os = "macos"))]
     cli_main();
 }
 
@@ -534,35 +551,18 @@ fn run(mut app: App, output: &Output) -> Result<()> {
             anyhow::bail!("managed secrets wrappers currently require macOS");
         }
     }
-    // An explicit or configured identity may need a native PIV prompt.
-    #[cfg(target_os = "macos")]
-    if unsafe { libc::pthread_main_np() } != 0
-        && let Commands::Secrets(args) = &app.command
-        && matches!(
-            &args.command,
-            secret_args::SecretsCommand::Get(_)
-                | secret_args::SecretsCommand::Exec(_)
-                | secret_args::SecretsCommand::Reencrypt(_)
-                | secret_args::SecretsCommand::Recipients(secret_args::RecipientArgs {
-                    command: secret_args::RecipientCommand::Remove(_)
-                })
-        )
-        && (std::env::var_os("SECCY_IDENTITY").is_some()
-            || args.scope.identity.is_some()
-            || Config::load(&paths.config)?.identity.is_some())
-    {
-        seccy_macos_ui::run_capture(cli_entry);
-        return Ok(());
-    }
     logging::init(&paths)?;
-    if let Commands::Providers(args) = &app.command {
-        if let ProviderCommand::Add(add) = &args.command {
-            anyhow::ensure!(add.piv, "specify --piv");
-            #[cfg(target_os = "macos")]
-            return secret_manager::register_piv(&add.name, &paths, output);
-            #[cfg(not(target_os = "macos"))]
-            anyhow::bail!("PIV registration requires macOS");
+    if let Commands::Keys(args) = &app.command {
+        let KeysCommand::Add(add) = &args.command;
+        #[cfg(target_os = "macos")]
+        return keys::add(&platform::Store, add, &paths, output);
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = add;
+            anyhow::bail!("keys add currently requires macOS");
         }
+    }
+    if let Commands::Providers(args) = &app.command {
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         return providers::run(&args.command, &paths, output);
         #[cfg(not(any(target_os = "macos", target_os = "linux")))]
@@ -639,7 +639,7 @@ fn run(mut app: App, output: &Output) -> Result<()> {
         }
     }
     let command = match &app.command {
-        Commands::Config(_) | Commands::Providers(_) => unreachable!(),
+        Commands::Config(_) | Commands::Keys(_) | Commands::Providers(_) => unreachable!(),
         Commands::Secrets(_) | Commands::Exec(_) => unreachable!(),
         Commands::Activate(_) | Commands::Wrappers(_) => unreachable!(),
         Commands::Shell(_) => unreachable!(),
@@ -695,7 +695,7 @@ fn run_platform(
 ) -> Result<()> {
     let store = platform::Store;
     match app.command {
-        Commands::Config(_) | Commands::Providers(_) => unreachable!(),
+        Commands::Config(_) | Commands::Keys(_) | Commands::Providers(_) => unreachable!(),
         Commands::Secrets(_) | Commands::Exec(_) => unreachable!(),
         Commands::Activate(_) | Commands::Wrappers(_) => unreachable!(),
         Commands::Shell(_) => unreachable!(),

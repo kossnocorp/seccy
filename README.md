@@ -196,8 +196,7 @@ seccy shell work --command 'git commit --allow-empty -m "Test Seccy"'
 ```
 
 The launcher prints the temporary directory; `agent.log` there captures startup
-and agent output until the shell exits. To test the custom UI, enable
-`[experimental] macos_ui = true` in the normal Seccy configuration.
+and agent output until the shell exits.
 
 #### Capture requests for gallery replay
 
@@ -233,7 +232,7 @@ The capture directory persists after shell exit. It is created with permissions
 already be private. Capture failures are reported in the session's `agent.log`
 and normal Seccy logs without changing authorization behavior. For a manually
 started agent, `SECCY_CAPTURE_DIR=/absolute/private/directory` enables the same
-capture path. No debug logging or custom-UI setting is required.
+capture path. No debug logging is required.
 
 Captures contain real arguments, paths, and payloads. Review them before sharing
 or checking them into the repository as fixtures.
@@ -475,7 +474,7 @@ Empty and relative XDG values are ignored, as required by the XDG specification.
 New prompt keys default to `verify = "biometry-any"` plus `privateKeyUsage`, so adding or removing fingerprints does not invalidate them. Set `verify = "user-presence"` to allow system password fallback, or `verify = "biometry-current-set"` to invalidate access when enrolled fingerprints change. Existing keys retain their creation policy; changing it requires `seccy rebuild NAME`. Notification-only keys use `privateKeyUsage`. Both modes require an unlocked device and use device-only keychain protection.
 
 Notifications use native macOS UserNotifications with the Seccy app's identity
-and icon, regardless of `experimental.macos_ui`. Run the signed bundled executable.
+and icon. Run the signed bundled executable.
 macOS requests permission on the first notification; enable Seccy in System Settings
 → Notifications if denied. Notification settings and Focus can suppress banners.
 Failure to authorize or submit a notification causes the agent to withhold the
@@ -545,7 +544,7 @@ Each process and ancestor also has a `details` object:
   executable changes during inspection, its enriched snapshot is discarded.
 
 On macOS, `details.arguments` contains the complete UTF-8 argv array when available,
-independently of logging level, for inspection in the experimental UI. On Linux,
+independently of logging level, for inspection in the authorization panel. On Linux,
 the full array is retained only with `LOG_LEVEL=debug` or `trace`.
 The parser stops after the kernel-reported argument
 count and never includes trailing process environment entries. Argument arrays
@@ -556,8 +555,8 @@ Collection is read-only, with bounded buffers, file sizes, and ancestry depth;
 individual OS/filesystem calls are synchronous, not subject to a hard timeout.
 It does not use Accessibility, window enumeration, screenshots, or automation
 permissions. Full metadata is in `caller_json`; prompts show the useful observed
-context in the system prompt, or a scrollable SwiftUI panel when experimental UI is enabled.
-The experimental panel includes expandable JSON snapshots for every process and
+context in a scrollable SwiftUI panel on macOS.
+The panel includes expandable JSON snapshots for every process and
 request diagnostics with decoded signing payload fields, raw signing bytes in
 Base64, and UTF-8 when valid. Git SSH signatures contain a content digest, not
 the original commit or tag contents. Gallery diagnostics are synthetic examples.
@@ -619,19 +618,12 @@ This replaces the default list (up to 16 files). Missing files are ignored;
 unreadable/non-regular files and files larger than 4 MiB are skipped with lookup
 notes. At most 64 key matches are retained. Files are reread for each request.
 
-The default macOS prompt remains Apple's built-in window with the original
-plain-text copy. Opt in to the new prompt in `~/.config/seccy/config.toml`
-(or `$XDG_CONFIG_HOME/seccy/config.toml`), then restart the agent:
-
-```toml
-[experimental]
-macos_ui = true
-```
-
-The experimental authorization panel is built with SwiftUI in
+The macOS authorization panel is built with SwiftUI in
 [`pkgs/macos-ui`](pkgs/macos-ui/README.md). It shows a native, live Touch ID
 status view, bold key and process identity, selectable text, and scrollable
-request details. It follows the system appearance. Cancel, window close, and a
+request details. If your config contains `[experimental]` with `macos_ui = true`
+or `false`, remove that section and restart the agent after upgrading.
+Cancel, window close, and a
 120-second timeout deny the request. Retry never bypasses authentication.
 A fresh `LAContext` is passed to the actual key operation, then invalidated on
 every return path. Secure Enclave `biometryCurrentSet` ACLs remain enforced.

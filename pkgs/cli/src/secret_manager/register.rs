@@ -1,14 +1,6 @@
 use super::*;
-use std::{fs, path::Path};
-use toml_edit::{DocumentMut, Item, Table, value};
-
-pub(crate) fn register_piv(name: &str, paths: &Paths, output: &Output) -> Result<()> {
-    let (created, binding) = attach_piv(name, paths, output, false)?;
-    output.emit(
-        json!({"ok":true,"name":name,"bind":binding,"config":paths.config,"created":created}),
-        &format!("Configured PIV identity {name}"),
-    )
-}
+use std::path::Path;
+use toml_edit::{Table, value};
 
 pub(crate) fn attach_piv(
     name: &str,
@@ -24,6 +16,17 @@ pub(crate) fn attach_piv(
     let parent = path.parent().context("invalid config path")?;
     crate::secret_config::config_dir(parent)?;
     let _lock = crate::secret_config::writer_lock(&paths.state, path)?;
+    attach_piv_locked(name, paths, output, pending_only)
+}
+
+/// The caller holds the config writer lock.
+pub(crate) fn attach_piv_locked(
+    name: &str,
+    paths: &Paths,
+    output: &Output,
+    pending_only: bool,
+) -> Result<(bool, String)> {
+    let path = &paths.config;
     let _state_lock = crate::inventory::read_lock(paths)?;
     ensure!(
         !State::load(paths)?.keys.contains_key(name),
@@ -136,59 +139,32 @@ fn write_binding(path: &Path, name: &str, binding: &str) -> Result<bool> {
         })
         .map(|p| p.as_path())
         .unwrap_or(path);
-    let original = match fs::symlink_metadata(path) {
-        Ok(m) => {
-            ensure!(
-                m.is_file(),
-                "config is not a regular file; use --config with its real path"
-            );
-            Some(fs::read_to_string(path)?)
+    crate::keys::edit_config(path, |doc| {
+        let mut entry = Table::new();
+        for (field, val) in [
+            ("kind", "piv"),
+            ("use", "secrets"),
+            ("mode", "prompt"),
+            ("verify", "pin-touch"),
+            ("slot", "9d"),
+            ("bind", binding),
+        ] {
+            entry[field] = value(val);
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => return Err(e.into()),
-    };
-    let mut doc: DocumentMut = original.as_deref().unwrap_or("").parse()?;
-    let mut entry = Table::new();
-    for (field, val) in [
-        ("kind", "piv"),
-        ("use", "secrets"),
-        ("mode", "prompt"),
-        ("verify", "pin-touch"),
-        ("slot", "9d"),
-        ("bind", binding),
-    ] {
-        entry[field] = value(val);
-    }
-    if declared {
-        doc["keys"][name]["bind"] = value(binding);
-    } else if let Some(inline) = doc.get_mut("keys").and_then(Item::as_inline_table_mut) {
-        inline.insert(name, entry.into_inline_table().into());
-    } else {
-        doc["keys"][name] = Item::Table(entry);
-    }
-    let text = doc.to_string();
-    ensure!(text.len() <= 1024 * 1024, "configuration exceeds 1 MiB");
-    let mut temp = tempfile::NamedTempFile::new_in(path.parent().context("invalid config path")?)?;
-    temp.write_all(text.as_bytes())?;
-    temp.as_file().sync_all()?;
-    match original {
-        Some(old) => {
-            ensure!(
-                fs::read_to_string(path)? == old,
-                "config changed during registration; retry"
-            );
-            temp.persist(path)?;
+        if declared {
+            doc["keys"][name]["bind"] = value(binding);
+            Ok(())
+        } else {
+            crate::keys::insert_key(doc, name, entry)
         }
-        None => {
-            temp.persist_noclobber(path)?;
-        }
-    }
+    })?;
     Ok(true)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     #[test]
     fn provision_fills_only_the_binding_in_the_declaring_layer() {
         use p256::elliptic_curve::sec1::ToEncodedPoint;

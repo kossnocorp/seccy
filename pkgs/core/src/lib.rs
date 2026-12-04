@@ -35,6 +35,9 @@ pub use config::{Config, Github, KeyConfig};
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Identity {
+    /// True only for a registered generation pinned to user-presence verification.
+    #[serde(skip)]
+    pub allows_password: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
     #[serde(rename = "use", skip_serializing_if = "Option::is_none")]
@@ -145,6 +148,7 @@ impl Identity {
 
     fn from_blob(name: &str, mode: Mode, blob: Vec<u8>, public: &str) -> Self {
         Self {
+            allows_password: false,
             display_name: None,
             uses: None,
             name: name.into(),
