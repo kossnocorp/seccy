@@ -19,15 +19,7 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libfido2-dev libtss2-dev libsecret-1-dev libgcr-4-dev pkg-config
       - uses: ./.github/actions/setup
-      - run: mise run check
-      - run: cargo nextest run --workspace --locked
-      - run: cargo test --workspace --doc --locked
-      - run: lua pkgs/fnox/test.lua
-      - if: runner.os == 'Linux'
-        run: mise run linux:sign:test
-      - if: runner.os == 'Linux'
-        run: python3 scripts/test-install.py
-      - run: mise exec -- python3 scripts/test-version.py
+      - run: mise run //:ci:rust
       - uses: ./.github/actions/cache-save
       - if: always()
         uses: ./.github/actions/stats
@@ -38,8 +30,7 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           enable-node: true
-      - run: mise //pkgs/website:types
-      - run: mise //pkgs/website:build
+      - run: mise run //:ci:website
       - uses: ./.github/actions/cache-save
         with:
           enable-node: true

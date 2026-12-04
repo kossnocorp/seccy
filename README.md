@@ -67,6 +67,9 @@ mise run run -- --help
 mise run run -- list --json
 ```
 
+Run `mise ci` to run the same QA checks as GitHub Actions for your platform,
+including website type checking and the production build.
+
 Workspace:
 
 | Crate                        | Responsibility                                                                                        |

@@ -46,6 +46,24 @@ run = "cargo clippy --workspace --all-targets -- -D warnings"
 [tasks.check]
 depends = ["//:format:check", "//:lint", "//:package:check"]
 
+[tasks.ci]
+description = "Run the QA workflow checks for the current platform and the website"
+depends = ["//:install"]
+run = [{ tasks = ["//:ci:rust", "//:ci:website"] }]
+
+[tasks."ci:rust"]
+depends = ["//:check"]
+run = [
+  "cargo nextest run --workspace --locked",
+  "cargo test --workspace --doc --locked",
+  "lua pkgs/fnox/test.lua",
+  'if [ "$(uname -s)" = Linux ]; then mise run //:linux:sign:test && python3 scripts/test-install.py; fi',
+  "python3 scripts/test-version.py",
+]
+
+[tasks."ci:website"]
+run = [{ task = "//pkgs/website:types" }, { task = "//pkgs/website:build" }]
+
 [tasks.test]
 run = "cargo test --workspace"
 
