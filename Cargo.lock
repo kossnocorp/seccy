@@ -1621,7 +1621,7 @@ dependencies = [
 
 [[package]]
 name = "seccy_cli"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1654,7 +1654,7 @@ dependencies = [
 
 [[package]]
 name = "seccy_core"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -1675,7 +1675,7 @@ dependencies = [
 
 [[package]]
 name = "seccy_linux"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -1698,7 +1698,7 @@ dependencies = [
 
 [[package]]
 name = "seccy_macos"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -1730,7 +1730,7 @@ dependencies = [
 
 [[package]]
 name = "seccy_macos_ui"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "anyhow",
  "objc2",
@@ -1742,7 +1742,7 @@ dependencies = [
 
 [[package]]
 name = "seccy_ui"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "fluent-bundle",
  "insta",
