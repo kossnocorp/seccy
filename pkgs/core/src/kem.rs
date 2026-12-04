@@ -57,7 +57,9 @@ impl Kem {
         // FIPS 203 encapsulation key modulus check (12-bit coefficients, q=3329).
         ensure!(
             raw[..raw.len() - 32]
-                .chunks_exact(3)
+                .as_chunks::<3>()
+                .0
+                .iter()
                 .all(|c| (u16::from(c[0]) | (u16::from(c[1] & 15) << 8)) < 3329
                     && (u16::from(c[1] >> 4) | (u16::from(c[2]) << 4)) < 3329),
             "invalid ML-KEM public key"
