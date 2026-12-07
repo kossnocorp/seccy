@@ -1,0 +1,6 @@
+#!/bin/sh
+# Empty remote account. Both clients request their list in NDJSON.
+case "$1:$2" in
+  api:user/keys|api:user/ssh_signing_keys) exit 0 ;;
+  *) echo "unexpected fixture API request: $*" >&2; exit 2 ;;
+esac

@@ -45,7 +45,7 @@ pub(crate) fn attach_piv_locked(
         None
     };
     let mut cards = loop {
-        let mut cards = seccy_macos::piv::setup_cards()?;
+        let mut cards = crate::platform::piv::setup_cards()?;
         let mut excluded = vec![];
         cards.retain(|card| {
             if let Some(b) = card.binding()
@@ -96,7 +96,7 @@ pub(crate) fn attach_piv_locked(
         "Generate and attach a P-256 key (PIN Always, Touch Always)"
     };
     crate::selection::confirm(&format!("{action} on {} for {name}?", labels[i]), output)?;
-    let binding = card.finish(crate::selection::setup_secret)?;
+    let binding = card.finish(seccy_tui::setup_secret)?;
     Ok((write_binding(path, name, &binding)?, binding))
 }
 

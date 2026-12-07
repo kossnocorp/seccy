@@ -1,0 +1,7 @@
+[1m[31merror:[0m unrecognized subcommand '[33mnonsense[0m'
+
+  [32mtip:[0m a similar subcommand exists: '[32ms[0m'
+
+[1m[4mUsage:[0m [1mseccy [FLAGS] <SUBCOMMAND>[0m
+
+For more information, try '[1m--help[0m'.

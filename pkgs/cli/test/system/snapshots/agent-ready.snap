@@ -1,0 +1,2 @@
+SSH_AUTH_SOCK=/private/tmp/seccydemo/run/seccy/agent.sock
+Secrets socket: /private/tmp/seccydemo/run/seccy/secrets.sock

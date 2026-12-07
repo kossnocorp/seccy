@@ -1,0 +1,63 @@
+{
+  "config": {
+    "auth": {},
+    "email": null,
+    "identity": null,
+    "keys": {
+      "laptop": {
+        "algorithm": null,
+        "auth": null,
+        "bind": null,
+        "email": null,
+        "forge": [
+          "github",
+          "gitlab"
+        ],
+        "github": null,
+        "gitlab": null,
+        "kind": null,
+        "mode": "prompt",
+        "name": null,
+        "provider": null,
+        "slot": null,
+        "use": [
+          "secrets",
+          "ssh-auth"
+        ],
+        "verify": null
+      }
+    },
+    "log_level": null,
+    "mode": null,
+    "preview": false,
+    "provider": null,
+    "providers": {}
+  },
+  "host": "workstation",
+  "keys": [
+    {
+      "available": true,
+      "error": null,
+      "name": "laptop",
+      "provider": {
+        "algorithm": "p256",
+        "auth": null,
+        "kind": "secure-enclave",
+        "mode": "prompt",
+        "slot": null,
+        "verify": "biometry-any"
+      }
+    }
+  ],
+  "ok": true,
+  "os": "macos",
+  "provenance": {
+    "keys.laptop.forge": "/private/tmp/seccydemo/.config/seccy/config.toml",
+    "keys.laptop.mode": "/private/tmp/seccydemo/.config/seccy/config.toml",
+    "keys.laptop.use": "/private/tmp/seccydemo/.config/seccy/config.toml"
+  },
+  "sources": [
+    "/private/tmp/seccydemo/.config/seccy/config.toml"
+  ],
+  "warnings": []
+}

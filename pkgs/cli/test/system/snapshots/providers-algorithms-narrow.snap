@@ -1,0 +1,104 @@
+Provider: secure-enclave
+Algorithm: p256
+Hardware operations: key
+agreement, signing
+Seccy support: secrets, SSH
+Device / requirements: Touch
+ID available
+
+Provider: secure-enclave
+Algorithm: ml-kem-768
+Hardware operations: key
+encapsulation
+Seccy support: secrets
+Device / requirements: API
+and enclave available;
+verified at provisioning
+
+Provider: secure-enclave
+Algorithm: ml-kem-1024
+Hardware operations: key
+encapsulation
+Seccy support: secrets
+Device / requirements: API
+and enclave available;
+verified at provisioning
+
+Provider: secure-enclave
+Algorithm: ml-dsa-65
+Hardware operations: signing
+Seccy support: not
+implemented
+Device / requirements:
+requires compatible OS and
+Secure Enclave
+
+Provider: secure-enclave
+Algorithm: ml-dsa-87
+Hardware operations: signing
+Seccy support: not
+implemented
+Device / requirements:
+requires compatible OS and
+Secure Enclave
+
+Provider: piv
+Algorithm: p256
+Hardware operations: key
+agreement, signing
+Seccy support: secrets
+Device / requirements:
+eligible slot 9d found
+
+Provider: piv
+Algorithm: p384
+Hardware operations: key
+agreement, signing
+Seccy support: not
+implemented
+Device / requirements:
+YubiKey 5 PIV
+
+Provider: piv
+Algorithm: rsa2048
+Hardware operations:
+decryption, signing
+Seccy support: not
+implemented
+Device / requirements:
+YubiKey 5 PIV
+
+Provider: piv
+Algorithm: rsa3072
+Hardware operations:
+decryption, signing
+Seccy support: not
+implemented
+Device / requirements: 5.7+;
+subject to FIPS profile
+
+Provider: piv
+Algorithm: rsa4096
+Hardware operations:
+decryption, signing
+Seccy support: not
+implemented
+Device / requirements: 5.7+;
+subject to FIPS profile
+
+Provider: piv
+Algorithm: x25519
+Hardware operations: key
+agreement
+Seccy support: not
+implemented
+Device / requirements: 5.7+;
+not FIPS-approved
+
+Provider: piv
+Algorithm: ed25519
+Hardware operations: signing
+Seccy support: not
+implemented
+Device / requirements: 5.7+;
+not FIPS-approved

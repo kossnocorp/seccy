@@ -42,20 +42,7 @@ impl Client {
     }
 }
 
-pub fn machine_prefix() -> Result<String> {
-    fn value(program: &str) -> Result<String> {
-        let output = Command::new(program).output()?;
-        ensure!(output.status.success(), "{program} failed");
-        let value = String::from_utf8(output.stdout)?.trim().to_owned();
-        ensure!(!value.is_empty(), "{program} returned an empty value");
-        Ok(value)
-    }
-    Ok(format!(
-        "{}@{}/seccy/",
-        value("/usr/bin/whoami")?,
-        value("/bin/hostname")?
-    ))
-}
+pub(crate) use crate::machine_prefix;
 
 pub fn public_material(key: &str) -> Vec<&str> {
     key.split_whitespace().take(2).collect()

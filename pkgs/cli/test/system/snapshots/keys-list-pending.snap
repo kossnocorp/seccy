@@ -1,0 +1,3 @@
+[49m[38;5;6m[59m[1mName  [0m  [49m[38;5;6m[59m[1mMode  [0m  [49m[38;5;6m[59m[1mStatus         [0m  [49m[38;5;6m[59m[1mPublic file[0m  [49m[38;5;6m[59m[1mPath                                                     [0m  [49m[38;5;6m[59m[1mConfig[0m
+
+laptop  prompt  not_provisioned  not_synced   /private/tmp/seccydemo/.local/state/seccy/keys/laptop.pub  ~/.config/seccy/config.toml

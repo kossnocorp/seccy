@@ -15,7 +15,7 @@ use std::{
 const LABEL: &str = "fyi.seccy.agent";
 
 fn launchctl(args: &[&str]) -> Result<std::process::Output> {
-    Command::new("/bin/launchctl")
+    Command::new(crate::platform::LAUNCHCTL)
         .args(args)
         .output()
         .context("run launchctl")

@@ -1,0 +1,4 @@
+[38;5;10m[1m?[0m Attach existing key on YubiKey 5 (fixture) (slot 9d: SHA256:QUu1afqcxufwX9b7vMVuksLeUGGLJ6+kLw5Nzm0OKsM) for travel? [2m[y/N][0m yes
+[49m[38;5;6m[59m[1mName  [0m  [49m[38;5;6m[59m[1mKind[0m  [49m[38;5;6m[59m[1mStatus[0m
+
+travel  piv   provisioned

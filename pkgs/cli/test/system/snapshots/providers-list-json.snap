@@ -1,0 +1,1 @@
+{"ok":true,"providers":[{"fingerprint":null,"kind":"secure-enclave","name":"touchid","status":"available"},{"fingerprint":null,"kind":"piv","name":"travel","status":"not_provisioned"}]}

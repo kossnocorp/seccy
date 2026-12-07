@@ -38,6 +38,20 @@
 - [x] Add Secure Enclave ML-KEM-768 and ML-KEM-1024 secrets recipients, per-generation algorithm pinning and confirmed rotation. See [secrets key algorithms](docs/providers.md#secrets-key-algorithms).
 - [ ] Add portable hardware identities for macOS secrets, initially targeting direct PIV P-256 key agreement with on-device generation, PIN Always and Touch Always. FIDO-only devices are outside this first release.
 
+### `seccy s exec` environment bindings
+
+- [ ] Add `--inherit` to reuse a requested source variable from the parent environment without decrypting or prompting for it. For a `SOURCE:DEST` binding, look up `SOURCE`, not `DEST`. If the source is absent, use normal secret resolution.
+- [ ] Add `--env-map ENV:SOURCE` to supply a requested source from a differently named parent variable, even without `--inherit`. Apply the mapping before the `SOURCE:DEST` binding. Preserve the parent environment and export the value under the final destination; do not add an intermediate name just because it appears in a mapping.
+
+  Examples with only `XXX=value` set among these names in the parent environment:
+
+  | Invocation | Variables visible to `app` |
+  | --- | --- |
+  | `seccy s exec --inherit XXX -- app` | `XXX=value` |
+  | `seccy s exec --inherit XXX:YYY -- app` | `XXX=value`, `YYY=value` |
+  | `seccy s exec --env-map XXX:YYY YYY -- app` | `XXX=value`, `YYY=value` |
+  | `seccy s exec --env-map XXX:YYY YYY:ZZZ -- app` | `XXX=value`, `ZZZ=value` (`YYY` is only a lookup name) |
+
 ### Recipient enrollment and re-encryption
 
 - [ ] Add recipient status to `seccy secrets list`. Compare each secret’s encrypted recipients with the configured recipients for its profile. Show which secrets need re-encryption and which recipients are missing; say explicitly when all secrets are up to date.

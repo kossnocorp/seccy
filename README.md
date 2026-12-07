@@ -364,6 +364,10 @@ For a post-quantum secrets recipient, set `use = "secrets"` and
 `algo = "ml-kem-768"` or `"ml-kem-1024"` on a Secure Enclave key.
 P-256 remains the default. `seccy providers algorithms` lists Secure Enclave and
 YubiKey PIV algorithms, their uses and their Seccy implementation status.
+In a terminal, listings wrap to fit and print directly into scrollback. Set
+`NO_COLOR=1` for plain text. Redirected listings keep their tab-separated format.
+Browse the [CLI output gallery](pkgs/cli/test/system/snapshots/) for examples of
+tables, errors, and interactive prompts without running commands.
 See [provider configuration](docs/providers.md#secrets-key-algorithms) for requirements and rotation.
 
 ```sh

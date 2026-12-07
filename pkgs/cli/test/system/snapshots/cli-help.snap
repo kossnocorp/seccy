@@ -1,0 +1,45 @@
+seccy 0.15.0
+Hardware-backed SSH authentication, Git signing, and secret encryption
+
+[1;33mUsage:[0m seccy [[1;35mFLAGS[0m] [1;35m<SUBCOMMAND>[0m
+
+[1;33mCommands:[0m
+  [1;32mactivate[0m      Print shell setup for PATH, SSH_AUTH_SOCK and supported wrapper hooks
+  [1;32magent[0m         Run the SSH agent in the foreground
+  [1;32mconfig[0m        Inspect the effective configuration and provider resolution without hardware access
+  [1;32mcrypto-check[0m  Check the running agent and selected encryption key without a private operation
+  [1;32mdecrypt[0m       Decrypt ciphertext from stdin through the running agent
+  [1;32mencrypt[0m       Encrypt stdin with a configured public key (64 KiB maximum)
+  [1;32mexec[0m          Execute a command with managed secrets (shortcut for secrets exec) [aliases: x]
+  [1;32mfnox[0m          Install or locate the fnox plugin
+  [1;32mget[0m           Show information for a registered or user-config key
+  [1;32mgh[0m            Manage GitHub SSH keys using gh [aliases: github]
+  [1;32mglab[0m          Manage GitLab SSH keys using glab [aliases: gitlab]
+  [1;32minit[0m          Initialize the Linux TPM/FIDO vault
+  [1;32mkeys[0m          Inspect and manage hardware keys
+  [1;32mlist[0m          Shortcut for keys list
+  [1;32mproviders[0m     List and provision configured hardware identities
+  [1;32mprovision[0m     Idempotently create configured hardware-backed keys
+  [1;32mpurge[0m         Delete all seccy keys and registry entries; preserve source configs
+  [1;32mrebuild[0m       Replace a key generation under the same name; preserve the old decryption key
+  [1;32mremove[0m        Delete a key from the registry, public files, and Keychain
+  [1;32msecrets[0m       Manage multi-recipient secrets (macOS Secure Enclave and PIV) [aliases: s]
+  [1;32mservice[0m       Manage the per-user login service
+  [1;32mshell[0m         Start a temporary Git/SSH shell with its own foreground agent
+  [1;32msync[0m          Write missing or outdated public-key files
+  [1;32mwrappers[0m      Manage directory-aware command wrappers [aliases: w]
+  [1;32mhelp[0m          Print this message or the help of the given subcommand(s)
+
+[1;33mFlags:[0m
+      [1;32m--json[0m                             Emit JSON (agent emits one object per line)
+      [1;32m--jq[0m [1;35m<JQ>[0m                          Filter the JSON response with a jq expression (overrides
+                                         --json)
+      [1;32m--jq-raw[0m [1;35m<JQ_RAW>[0m                  Filter JSON with jq, printing string results without quotes
+      [1;32m--jq-exit-status[0m [1;35m<JQ_EXIT_STATUS>[0m  Filter JSON with jq; exit 1 for false/null, 4 for no
+                                         results
+  [1;32m-c[0m, [1;32m--config[0m [1;35m<CONFIG>[0m                  Override the global key configuration base (and its
+                                         .local.toml companion)
+      [1;32m--global-secrets[0m [1;35m<GLOBAL_SECRETS>[0m  Override the global secrets base (and its .local.toml
+                                         companion)
+  [1;32m-h[0m, [1;32m--help[0m                             Print help
+  [1;32m-V[0m, [1;32m--version[0m                          Print version

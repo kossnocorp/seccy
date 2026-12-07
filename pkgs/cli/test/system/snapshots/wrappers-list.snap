@@ -1,0 +1,3 @@
+[49m[38;5;6m[59m[1mAlias [0m  [49m[38;5;6m[59m[1mStatus[0m  [49m[38;5;6m[59m[1mCommand          [0m  [49m[38;5;6m[59m[1mFile[0m
+
+deploy  auto    /usr/bin/printenv  /private/tmp/seccydemo/work/seccy.toml

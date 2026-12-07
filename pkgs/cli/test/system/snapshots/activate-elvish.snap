@@ -1,0 +1,3 @@
+set paths = ['/private/tmp/seccydemo/.local/bin' $@paths]
+set-env SSH_AUTH_SOCK '/private/tmp/seccydemo/run/seccy/agent.sock'
+

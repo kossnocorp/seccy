@@ -27,59 +27,7 @@ fn choose(items: &[String], label: &str, output: &Output) -> Result<String> {
     Ok(items[index].clone())
 }
 fn hidden() -> Result<Zeroizing<Vec<u8>>> {
-    use std::os::fd::AsRawFd;
-    let mut tty = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open("/dev/tty")
-        .context("secret input requires a terminal; use --from-stdin or --from-file")?;
-    ensure!(tty.is_terminal(), "secret input requires a terminal");
-    let fd = tty.as_raw_fd();
-    let mut original = std::mem::MaybeUninit::<libc::termios>::uninit();
-    ensure!(
-        unsafe { libc::tcgetattr(fd, original.as_mut_ptr()) } == 0,
-        "cannot read terminal settings"
-    );
-    let original = unsafe { original.assume_init() };
-    struct Restore(i32, libc::termios);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            unsafe {
-                libc::tcsetattr(self.0, libc::TCSAFLUSH, &self.1);
-            }
-        }
-    }
-    let _restore = Restore(fd, original);
-    let mut noecho = original;
-    noecho.c_lflag &= !(libc::ECHO | libc::ECHONL);
-    // Read control-C as a byte so cleanup restores echo before returning.
-    noecho.c_lflag &= !(libc::ISIG | libc::ICANON);
-    noecho.c_cc[libc::VMIN] = 1;
-    noecho.c_cc[libc::VTIME] = 0;
-    ensure!(
-        unsafe { libc::tcsetattr(fd, libc::TCSAFLUSH, &noecho) } == 0,
-        "cannot disable terminal echo"
-    );
-    write!(tty, "Secret: ")?;
-    tty.flush()?;
-    let mut value = Zeroizing::new(Vec::new());
-    loop {
-        let mut b = [0];
-        tty.read_exact(&mut b)?;
-        match b[0] {
-            b'\r' | b'\n' => break,
-            3 | 4 | 26 => anyhow::bail!("secret input cancelled"),
-            8 | 127 => {
-                value.pop();
-            }
-            b => {
-                ensure!(value.len() < envelope::MAX_SECRET, "secret exceeds 64 KiB");
-                value.push(b);
-            }
-        }
-    }
-    writeln!(tty)?;
-    Ok(value)
+    seccy_tui::hidden(envelope::MAX_SECRET)
 }
 fn read_secret(reader: impl Read) -> Result<Zeroizing<Vec<u8>>> {
     let mut bytes = Zeroizing::new(Vec::new());
@@ -217,16 +165,14 @@ fn selected_handle<'a>(
             &defaults.0,
             envelope,
             |h| piv_for(h, key_config),
-            seccy_macos::piv::probe_bindings,
+            crate::platform::piv::probe_bindings,
             |h| {
                 let Some(local) = local_match(state, envelope, h)? else {
                     return Ok(false);
                 };
                 check_configured_identity(key_config, state, &local)?;
                 Ok(paths.runtime.join("secrets.sock").try_exists()?
-                    && state
-                        .identity(&seccy_macos::SecureEnclave, &local)?
-                        .is_some())
+                    && state.identity(&crate::platform::Store, &local)?.is_some())
             },
         )?),
         _ => selected,
@@ -276,11 +222,11 @@ fn decrypt(
                 ))
             })
             .collect::<Result<_>>()?;
-        return seccy_macos::piv::decrypt(
+        return crate::platform::piv::decrypt(
             handle,
             binding,
             &envelope,
-            seccy_macos::SecretInfo {
+            crate::platform::SecretInfo {
                 name: name.into(),
                 source: config.origins.get(name).map(|p| p.display().to_string()),
                 fingerprint: format!("sha256:{:x}", Sha256::digest(secret.value.as_bytes())),
@@ -642,7 +588,7 @@ pub fn run(
     }
     match command {
         SecretsCommand::PivRecipients(_) => {
-            let bindings = seccy_macos::piv::recipients()?;
+            let bindings = crate::platform::piv::recipients()?;
             output.emit(
                 json!({"ok":true,"recipients":bindings}),
                 &bindings.join("\n"),
@@ -695,7 +641,7 @@ pub fn run(
                 hidden()?
             };
             let value =
-                envelope::encrypt(&name, &plaintext, &public, seccy_macos::wrap_secret_key)?;
+                envelope::encrypt(&name, &plaintext, &public, crate::platform::wrap_secret_key)?;
             config.put_secret(
                 &name,
                 &Secret {
@@ -845,7 +791,7 @@ pub fn run(
                     eprintln!("Enter replacement value for {name}:");
                     hidden()
                 },
-                seccy_macos::wrap_secret_key,
+                crate::platform::wrap_secret_key,
             )?;
             let recipients: BTreeSet<_> = active
                 .iter()
@@ -869,7 +815,8 @@ pub fn run(
                 let clear = decrypt(name, secret, &config, args.identity.as_deref(), &key_config).with_context(|| format!(
                     "cannot recover {name}; use a working recipient or enroll replacement recipients and run secrets reset to re-enter values"
                 ))?;
-                let value = envelope::encrypt(name, &clear, &public, seccy_macos::wrap_secret_key)?;
+                let value =
+                    envelope::encrypt(name, &clear, &public, crate::platform::wrap_secret_key)?;
                 config.put_secret(
                     name,
                     &Secret {
@@ -903,14 +850,13 @@ pub fn run(
         SecretsCommand::Recipients(recipient) => match recipient.command {
             RecipientCommand::List(_) => {
                 let entries = config.recipients.iter().map(|(name,key)|Ok(json!({"name":name,"recipient":key,"fingerprint":envelope::fingerprint(key)?}))).collect::<Result<Vec<_>>>()?;
-                output.emit(
+                let mut table = seccy_tui::Listing::new(["Name", "Recipient"]);
+                for (name, key) in &config.recipients {
+                    table.push([name.as_str(), key.as_str()]);
+                }
+                output.table(
                     json!({"ok":true,"recipients":entries,"file":config.target,"profile":profile,"profile_recipients":config.memberships[profile]}),
-                    &config
-                        .recipients
-                        .iter()
-                        .map(|(n, k)| format!("{n}\t{k}"))
-                        .collect::<Vec<_>>()
-                        .join("\n"),
+                    &table, false
                 )?;
             }
             RecipientCommand::Add(add) => {
@@ -972,7 +918,7 @@ pub fn run(
                                 name,
                                 &clear,
                                 &public,
-                                seccy_macos::wrap_secret_key,
+                                crate::platform::wrap_secret_key,
                             )?,
                         },
                     ));

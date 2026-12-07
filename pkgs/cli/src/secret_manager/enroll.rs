@@ -6,19 +6,12 @@ pub(super) fn insert_key(label: &str, output: &Output) -> Result<()> {
         !output.structured() && std::io::stderr().is_terminal(),
         "insert the eligible PIV key for {label} and retry"
     );
-    eprintln!("Insert the PIV key for {label}, then press Enter (q to cancel).");
-    let mut tty = std::io::BufReader::new(std::fs::File::open("/dev/tty")?);
-    let mut line = String::new();
-    ensure!(
-        std::io::BufRead::read_line(&mut tty, &mut line)? > 0 && line.trim().is_empty(),
-        "enrollment cancelled"
-    );
-    Ok(())
+    seccy_tui::acknowledge(&format!("Insert the PIV key for {label}."))
 }
 
 fn matching_card(name: &str, expected: &str, output: &Output) -> Result<()> {
     loop {
-        let count = seccy_macos::piv::connected()?
+        let count = crate::platform::piv::connected()?
             .into_iter()
             .filter(|b| b == expected)
             .count();
@@ -42,7 +35,7 @@ fn machine(
 ) -> Result<seccy_core::Identity> {
     if handle == "touchid" && state.touchid.is_none() && !state.keys.contains_key(handle) {
         ensure!(
-            seccy_macos_ui::touch_id_available(),
+            crate::platform::touch_id_available(),
             "Touch ID is unavailable on this Mac"
         );
         let mut scoped = keys.clone();
@@ -64,7 +57,7 @@ fn machine(
             "touchid requires a biometric Secure Enclave key"
         );
         crate::inventory::provision(
-            &seccy_macos::SecureEnclave,
+            &crate::platform::Store,
             &scoped,
             &paths.config,
             paths,
@@ -89,13 +82,13 @@ fn machine(
         "ineligible machine key {name}"
     );
     let identity = state
-        .identity(&seccy_macos::SecureEnclave, name)?
+        .identity(&crate::platform::Store, name)?
         .context("missing machine key")?;
     ensure!(
         identity.permits(Use::Secrets),
         "key use does not permit secrets enrollment"
     );
-    seccy_macos::SecureEnclave.crypto_check(&identity)?;
+    crate::platform::Store.crypto_check(&identity)?;
     Ok(identity)
 }
 
@@ -124,7 +117,7 @@ pub(super) fn run(
             (k == "touchid" || keys.keys.contains_key(k))
                 && check_configured_identity(keys, &state, k).is_ok()
         });
-        if seccy_macos_ui::touch_id_available() {
+        if crate::platform::touch_id_available() {
             let actual = state.touchid.as_deref().unwrap_or("touchid");
             candidates.retain(|s| s != actual && s != "touchid");
             candidates.push("touchid".into());
@@ -134,7 +127,7 @@ pub(super) fn run(
             if let Some(binding) = keys.configured_piv_binding(key, &keys.resolve(key)?)? {
                 let cards = match &connected {
                     Some(c) => c,
-                    None => connected.insert(seccy_macos::piv::connected()?),
+                    None => connected.insert(crate::platform::piv::connected()?),
                 };
                 if cards.iter().any(|b| b == binding) {
                     candidates.push(key.clone());

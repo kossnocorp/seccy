@@ -114,19 +114,22 @@ impl KeyInfo {
     }
 
     pub fn text(&self) -> String {
+        self.columns().join("\t")
+    }
+
+    pub fn columns(&self) -> [String; 6] {
         let status = match self.status {
             KeyStatus::Provisioned => "provisioned",
             KeyStatus::NotProvisioned => "not_provisioned",
         };
-        format!(
-            "{}\t{}\t{}\t{}\t{}\t{}",
-            self.name,
-            self.mode.as_str(),
-            if self.retired { "retired" } else { status },
-            if self.synced { "synced" } else { "not_synced" },
-            self.public_key_path.display(),
-            self.config.as_deref().unwrap_or("-")
-        )
+        [
+            self.name.clone(),
+            self.mode.as_str().into(),
+            if self.retired { "retired" } else { status }.into(),
+            if self.synced { "synced" } else { "not_synced" }.into(),
+            self.public_key_path.display().to_string(),
+            self.config.as_deref().unwrap_or("-").into(),
+        ]
     }
 }
 

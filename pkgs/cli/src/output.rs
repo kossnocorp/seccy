@@ -98,6 +98,19 @@ impl Output {
         self.write(&mut std::io::stdout().lock(), value, text)
     }
 
+    pub fn table<const N: usize>(
+        &self,
+        value: Value,
+        table: &seccy_tui::Listing<N>,
+        pipe_header: bool,
+    ) -> Result<()> {
+        if self.structured() {
+            self.emit(value, "")
+        } else {
+            Ok(table.print(pipe_header)?)
+        }
+    }
+
     fn write(&self, out: &mut impl Write, value: Value, text: &str) -> Result<()> {
         if let Some(filter) = &self.query {
             let bytes = serde_json::to_vec(&value)?;

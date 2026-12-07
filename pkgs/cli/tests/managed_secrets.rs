@@ -1577,6 +1577,13 @@ fn pick_file(dir: &Path, args: &[&str], keys: &[u8], input: &[u8]) -> Output {
     );
     let mut master = unsafe { fs::File::from_raw_fd(master) };
     let slave = unsafe { fs::File::from_raw_fd(slave) };
+    let master_fd = master.as_raw_fd();
+    let terminal_flags = || {
+        let mut attrs = std::mem::MaybeUninit::uninit();
+        assert_eq!(unsafe { libc::tcgetattr(master_fd, attrs.as_mut_ptr()) }, 0);
+        unsafe { attrs.assume_init() }.c_lflag
+    };
+    let original_flags = terminal_flags();
     let mut command = cmd(dir);
     command
         .args(args)
@@ -1636,7 +1643,44 @@ fn pick_file(dir: &Path, args: &[&str], keys: &[u8], input: &[u8]) -> Output {
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    child.wait_with_output().unwrap()
+    // The child may have exited between polls with its final redraw queued.
+    let mut ready = libc::pollfd {
+        fd: master.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    while unsafe { libc::poll(&mut ready, 1, 0) } > 0 && ready.revents & libc::POLLIN != 0 {
+        let mut buf = [0; 4096];
+        let n = master.read(&mut buf).unwrap();
+        if n == 0 {
+            break;
+        }
+        screen.extend_from_slice(&buf[..n]);
+    }
+    assert_eq!(
+        terminal_flags(),
+        original_flags,
+        "picker left tty in raw mode"
+    );
+    let screen = String::from_utf8_lossy(&screen);
+    assert!(
+        !screen.contains("\x1b[?1049h")
+            && !screen.contains("\x1b[2J")
+            && !screen.contains("\x1b[3J")
+    );
+    assert!(
+        screen.contains("\x1b[?25h"),
+        "picker did not restore cursor"
+    );
+    let output = child.wait_with_output().unwrap();
+    if !input.is_empty() {
+        assert!(output.status.success(), "{screen:?}");
+    }
+    assert!(
+        !output.stdout.contains(&0x1b),
+        "picker wrote escapes to stdout"
+    );
+    output
 }
 
 #[test]

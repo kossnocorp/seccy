@@ -309,7 +309,7 @@ mod implementation {
                 let defs = discover(global, &cwd)?;
                 let names: std::collections::BTreeSet<_> =
                     defs.keys().chain(state.keys()).collect();
-                let mut text = Vec::new();
+                let mut table = seccy_tui::Listing::new(["Alias", "Status", "Command", "File"]);
                 let mut items = Vec::new();
                 for alias in names {
                     let def = defs.get(alias);
@@ -337,11 +337,12 @@ mod implementation {
                         .and_then(|s| s.command.as_deref())
                         .or_else(|| pin.map(|p| p.name.as_str()));
                     let file = pin.map(|p| &p.file);
-                    text.push(format!(
-                        "{alias}\t{status}\t{}\t{}",
-                        target.unwrap_or("-"),
-                        file.map(|p| p.display().to_string()).unwrap_or_default()
-                    ));
+                    table.push([
+                        alias.clone(),
+                        status.into(),
+                        target.unwrap_or("-").into(),
+                        file.map(|p| p.display().to_string()).unwrap_or_default(),
+                    ]);
                     items.push(
                         json!({"alias":alias,"wrapper":pin.map(|p|&p.name),"command":target,"status":status,"file":file}),
                     );
@@ -349,7 +350,7 @@ mod implementation {
                 if matches!(args.action, Action::Active(_)) {
                     return Ok(());
                 }
-                return output.emit(json!({"ok":true,"wrappers":items}), &text.join("\n"));
+                return output.table(json!({"ok":true,"wrappers":items}), &table, false);
             }
             Action::Add(_) => unreachable!(),
         }

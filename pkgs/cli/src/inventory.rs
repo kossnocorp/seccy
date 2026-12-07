@@ -1,5 +1,6 @@
+use super::Commands;
 use crate::platform;
-use crate::{Commands, server};
+use crate::server;
 use anyhow::{Context, Result, ensure};
 use fs2::FileExt;
 use seccy_core::{
@@ -10,7 +11,6 @@ use seccy_core::{
 use serde_json::json;
 use std::{
     fs::{self, File, OpenOptions},
-    io::{IsTerminal, Write},
     os::unix::fs::OpenOptionsExt,
     path::Path,
 };
@@ -762,21 +762,7 @@ fn ask(yes: bool, message: &str) -> Result<bool> {
     if yes {
         return Ok(true);
     }
-    ensure!(
-        std::io::stdin().is_terminal(),
-        "confirmation requires a terminal; pass -y or --yes"
-    );
-    eprint!("{message} [y/N] ");
-    std::io::stderr().flush()?;
-    let mut answer = String::new();
-    ensure!(
-        std::io::stdin().read_line(&mut answer)? > 0,
-        "confirmation interrupted"
-    );
-    Ok(matches!(
-        answer.trim().to_ascii_lowercase().as_str(),
-        "y" | "yes"
-    ))
+    seccy_tui::confirm_stdio(message)
 }
 
 fn remove_public(paths: &Paths, name: &str) -> Result<()> {
@@ -1203,7 +1189,7 @@ fn persist_replacement(
     )
 }
 
-pub fn run(
+pub(super) fn run(
     command: Commands,
     config: &Config,
     source: &Path,
@@ -1331,13 +1317,24 @@ pub fn run(
             let source = absolute_source(source)?;
             state.overlay(config, &source)?;
             log_view(&state, config, &source)?;
+            let mut table = seccy_tui::Listing::new([
+                "Name",
+                "Mode",
+                "Status",
+                "Public file",
+                "Path",
+                "Config",
+            ]);
             if let Commands::Get(args) = command {
                 let info = reported_info(&state, paths, config, &source, &args.name)?;
-                let text = info.as_ref().map(KeyInfo::text).unwrap_or_default();
-                emit(output_mode, json!({"ok": true, "key": info}), &text)?;
+                if let Some(key) = &info {
+                    table.push(key.columns());
+                }
+                let value = json!({"ok": true, "key": info});
+                tracing::debug!(event = "inventory_result", result_json = %value);
+                output_mode.table(value, &table, false)?;
             } else {
                 let mut output = Vec::new();
-                let mut text = Vec::new();
                 for (name, record) in &state.keys {
                     if record.retired && matches!(&command, Commands::List(args) if !args.retired) {
                         continue;
@@ -1350,21 +1347,16 @@ pub fn run(
                     }
                     let info = reported_info(&state, paths, config, &source, name)?
                         .context("key disappeared")?;
-                    text.push(info.text());
+                    table.push(info.columns());
                     output.push(if matches!(command, Commands::Sync(_)) {
                         json!({"key": info, "updated": updated})
                     } else {
                         json!(info)
                     });
                 }
-                if !text.is_empty() {
-                    text.insert(0, "Name\tMode\tStatus\tPublic file\tPath\tConfig".into());
-                }
-                emit(
-                    output_mode,
-                    json!({"ok": true, "keys": output}),
-                    &text.join("\n"),
-                )?;
+                let value = json!({"ok": true, "keys": output});
+                tracing::debug!(event = "inventory_result", result_json = %value);
+                output_mode.table(value, &table, !table.is_empty())?;
             }
         }
         Commands::Remove(args) => {

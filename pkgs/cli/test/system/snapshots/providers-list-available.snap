@@ -1,0 +1,4 @@
+[49m[38;5;6m[59m[1mName   [0m  [49m[38;5;6m[59m[1mKind          [0m  [49m[38;5;6m[59m[1mStatus[0m
+
+touchid  secure-enclave  available
+travel   piv             not_provisioned

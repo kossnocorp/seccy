@@ -59,7 +59,7 @@ pub(super) fn run(command: &ProviderCommand, _paths: &Paths, output: &Output) ->
         return algorithms(output);
     }
     #[cfg(target_os = "macos")]
-    let mut rows = inventory(_paths, seccy_macos_ui::touch_id_available())?;
+    let mut rows = inventory(_paths, crate::platform::touch_id_available())?;
     #[cfg(not(target_os = "macos"))]
     let mut rows: Vec<Provider> = Vec::new();
     if let ProviderCommand::Provision(args) = command {
@@ -77,22 +77,19 @@ pub(super) fn run(command: &ProviderCommand, _paths: &Paths, output: &Output) ->
             }
         }
     }
-    let text = std::iter::once("Name\tKind\tStatus".to_string())
-        .chain(
-            rows.iter()
-                .map(|p| format!("{}\t{}\t{}", p.name, p.kind, p.status)),
-        )
-        .collect::<Vec<_>>()
-        .join("\n");
-    output.emit(json!({"ok":true,"providers":rows}), &text)
+    let mut table = seccy_tui::Listing::new(["Name", "Kind", "Status"]);
+    for p in &rows {
+        table.push([p.name.as_str(), p.kind, p.status]);
+    }
+    output.table(json!({"ok":true,"providers":rows}), &table, true)
 }
 
 fn algorithms(output: &Output) -> Result<()> {
     #[cfg(target_os = "macos")]
     let (touchid, kem, piv) = (
-        seccy_macos_ui::touch_id_available(),
-        seccy_macos::kem_available(),
-        match seccy_macos::piv::connected() {
+        crate::platform::touch_id_available(),
+        crate::platform::kem_available(),
+        match crate::platform::piv::connected() {
             Ok(bindings) if !bindings.is_empty() => "eligible slot 9d found",
             Ok(_) => "no eligible slot 9d found",
             Err(_) => "could not inspect slot 9d",
@@ -101,18 +98,22 @@ fn algorithms(output: &Output) -> Result<()> {
     #[cfg(not(target_os = "macos"))]
     let (touchid, kem, piv) = (false, false, "requires macOS");
     let mut rows = Vec::new();
-    let mut text = vec![
-        "Provider\tAlgorithm\tHardware operations\tSeccy support\tDevice / requirements".into(),
-    ];
+    let mut table = seccy_tui::Listing::new([
+        "Provider",
+        "Algorithm",
+        "Hardware operations",
+        "Seccy support",
+        "Device / requirements",
+    ])
+    .grouped()
+    .mute(3, "not implemented");
     let mut row = |provider: &str,
                    algo: &str,
                    operations: &str,
                    implemented: &str,
                    device: &str| {
         rows.push(json!({"provider":provider,"algo":algo,"operations":operations,"seccy":implemented,"device":device}));
-        text.push(format!(
-            "{provider}\t{algo}\t{operations}\t{implemented}\t{device}"
-        ));
+        table.push([provider, algo, operations, implemented, device]);
     };
     row(
         "secure-enclave",
@@ -166,7 +167,7 @@ fn algorithms(output: &Output) -> Result<()> {
     ] {
         row("piv", algo, ops, "not implemented", req);
     }
-    output.emit(json!({"ok":true,"algorithms":rows}), &text.join("\n"))
+    output.table(json!({"ok":true,"algorithms":rows}), &table, true)
 }
 
 #[cfg(all(test, target_os = "macos"))]

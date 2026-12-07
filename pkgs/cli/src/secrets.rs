@@ -30,7 +30,7 @@ pub fn read_stdin(limit: usize) -> Result<Vec<u8>> {
     Ok(input)
 }
 
-pub fn decrypt(args: super::SecretArgs, output: &crate::Output) -> Result<()> {
+pub(super) fn decrypt(args: super::SecretArgs, output: &crate::Output) -> Result<()> {
     let input =
         String::from_utf8(read_stdin(128 * 1024 + 2)?).context("ciphertext must be UTF-8")?;
     let response = request(
@@ -109,9 +109,9 @@ fn secret_info(
     encoded: &str,
     source: Option<String>,
     aliases: &std::collections::BTreeMap<String, String>,
-) -> seccy_macos::SecretInfo {
+) -> crate::platform::SecretInfo {
     use sha2::{Digest, Sha256};
-    seccy_macos::SecretInfo {
+    crate::platform::SecretInfo {
         name: envelope.name.clone(),
         source,
         fingerprint: format!("sha256:{:x}", Sha256::digest(encoded)),
@@ -185,7 +185,7 @@ pub fn serve(
                         "socket peer process changed"
                     );
                 }
-                let file_key = Zeroizing::new(seccy_macos::SecureEnclave.decrypt_secret(
+                let file_key = Zeroizing::new(crate::platform::Store.decrypt_secret(
                     identity,
                     wrapped,
                     &caller,
@@ -197,7 +197,7 @@ pub fn serve(
                     )),
                 )?);
                 let plaintext = envelope.decrypt(&file_key)?;
-                seccy_macos::notify_managed(&caller, [(identity, managed.name.as_str())])?;
+                crate::platform::notify_managed(&caller, [(identity, managed.name.as_str())])?;
                 Ok(json!({"ok": true, "value_base64": STANDARD.encode(&*plaintext)}))
             }
             #[cfg(target_os = "macos")]
@@ -264,12 +264,12 @@ pub fn serve(
                         )
                     })
                     .collect();
-                let file_keys = seccy_macos::SecureEnclave.decrypt_secrets(&items, &caller)?;
+                let file_keys = crate::platform::Store.decrypt_secrets(&items, &caller)?;
                 let mut values = zeroize::Zeroizing::new(Vec::<String>::new());
                 for ((_, envelope, _), key) in prepared.iter().zip(file_keys) {
                     values.push(STANDARD.encode(&*envelope.decrypt(&key)?));
                 }
-                seccy_macos::notify_managed(
+                crate::platform::notify_managed(
                     &caller,
                     prepared
                         .iter()

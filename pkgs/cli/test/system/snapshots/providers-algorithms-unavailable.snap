@@ -1,0 +1,15 @@
+[49m[38;5;6m[59m[1mProvider      [0m  [49m[38;5;6m[59m[1mAlgorithm  [0m  [49m[38;5;6m[59m[1mHardware operations   [0m  [49m[38;5;6m[59m[1mSeccy support  [0m  [49m[38;5;6m[59m[1mDevice / requirements[0m
+
+secure-enclave  p256         key agreement, signing  secrets, SSH     Touch ID unavailable
+secure-enclave  ml-kem-768   key encapsulation       secrets          requires macOS 26+, compatible build and Secure Enclave
+secure-enclave  ml-kem-1024  key encapsulation       secrets          requires macOS 26+, compatible build and Secure Enclave
+secure-enclave  ml-dsa-65    signing                 [49m[39m[59m[2mnot implemented[0m  requires compatible OS and Secure Enclave
+secure-enclave  ml-dsa-87    signing                 [49m[39m[59m[2mnot implemented[0m  requires compatible OS and Secure Enclave
+
+piv             p256         key agreement, signing  secrets          no eligible slot 9d found
+piv             p384         key agreement, signing  [49m[39m[59m[2mnot implemented[0m  YubiKey 5 PIV
+piv             rsa2048      decryption, signing     [49m[39m[59m[2mnot implemented[0m  YubiKey 5 PIV
+piv             rsa3072      decryption, signing     [49m[39m[59m[2mnot implemented[0m  5.7+; subject to FIPS profile
+piv             rsa4096      decryption, signing     [49m[39m[59m[2mnot implemented[0m  5.7+; subject to FIPS profile
+piv             x25519       key agreement           [49m[39m[59m[2mnot implemented[0m  5.7+; not FIPS-approved
+piv             ed25519      signing                 [49m[39m[59m[2mnot implemented[0m  5.7+; not FIPS-approved

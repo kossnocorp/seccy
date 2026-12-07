@@ -1,0 +1,23 @@
+[49m[38;5;6m[59m[1mAlgorithm  [0m  [49m[38;5;6m[59m[1mHardware operations   [0m  [49m[38;5;6m[59m[1mSeccy support  [0m  [49m[38;5;6m[59m[1mDevice / requirements[0m
+
+[1msecure-enclave[0m
+p256         key agreement, signing  secrets, SSH     Touch ID available
+ml-kem-768   key encapsulation       secrets          API and enclave available;
+                                                      verified at provisioning
+ml-kem-1024  key encapsulation       secrets          API and enclave available;
+                                                      verified at provisioning
+ml-dsa-65    signing                 [49m[39m[59m[2mnot implemented[0m  requires compatible OS and
+                                     [49m[39m[59m[2m               [0m  Secure Enclave
+ml-dsa-87    signing                 [49m[39m[59m[2mnot implemented[0m  requires compatible OS and
+                                     [49m[39m[59m[2m               [0m  Secure Enclave
+
+[1mpiv[0m
+p256         key agreement, signing  secrets          eligible slot 9d found
+p384         key agreement, signing  [49m[39m[59m[2mnot implemented[0m  YubiKey 5 PIV
+rsa2048      decryption, signing     [49m[39m[59m[2mnot implemented[0m  YubiKey 5 PIV
+rsa3072      decryption, signing     [49m[39m[59m[2mnot implemented[0m  5.7+; subject to FIPS
+                                     [49m[39m[59m[2m               [0m  profile
+rsa4096      decryption, signing     [49m[39m[59m[2mnot implemented[0m  5.7+; subject to FIPS
+                                     [49m[39m[59m[2m               [0m  profile
+x25519       key agreement           [49m[39m[59m[2mnot implemented[0m  5.7+; not FIPS-approved
+ed25519      signing                 [49m[39m[59m[2mnot implemented[0m  5.7+; not FIPS-approved

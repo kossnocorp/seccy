@@ -1,0 +1,4 @@
+[tasks."test/system/snapshots"]
+description = "Check CLI output snapshots, or inspect live fixture output at terminal width"
+raw = true
+run = "./test/system/snapshots/run.sh"
