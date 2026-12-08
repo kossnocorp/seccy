@@ -336,6 +336,8 @@ model {
   secrets -> secrets_x
   secrets_x -> secrets_exec 'alias of'
   secrets -> secrets_get
+  secrets -> secrets_export
+  secrets -> secrets_import
   secrets -> secrets_list
   secrets -> secrets_pivRecipients
   secrets -> secrets_recipients
@@ -366,6 +368,16 @@ model {
   secrets_get -> secrets_get_name
 
   command secrets_list 'list' 'List names and recipients without decrypting.'
+
+  command secrets_export 'export' 'Export the selected file and profile to a portable age archive.'
+  flag secrets_export_keyphrase '--keyphrase' 'Use a prompted passphrase (default).'
+  flag secrets_export_out '--out <OUT>' 'New archive path (default: seccy.export.enc).'
+  secrets_export -> secrets_export_keyphrase
+  secrets_export -> secrets_export_out
+
+  command secrets_import 'import' 'Restore archive values using the destination recipient policy.'
+  flag secrets_import_in '--in <INPUT>' 'Archive path (default: seccy.export.enc).'
+  secrets_import -> secrets_import_in
 
   command secrets_pivRecipients 'piv-recipients' 'Read public recipient bindings from eligible macOS PIV keys.'
 

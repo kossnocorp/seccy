@@ -38,6 +38,13 @@
 - [x] Add Secure Enclave ML-KEM-768 and ML-KEM-1024 secrets recipients, per-generation algorithm pinning and confirmed rotation. See [secrets key algorithms](docs/providers.md#secrets-key-algorithms).
 - [ ] Add portable hardware identities for macOS secrets, initially targeting direct PIV P-256 key agreement with on-device generation, PIN Always and Touch Always. FIDO-only devices are outside this first release.
 
+### Portable archives and iPhone transfer
+
+- [x] Add passphrase-protected `seccy secrets export` / `import` using the standard age format. See [portable secrets archives](docs/secrets.md#portable-secrets-archives).
+- [ ] Add `--iphone` to `seccy secrets export` and `seccy encrypt --file PATH`, with matching import/decrypt support. Keep the age payload format; use a phone-only post-quantum recipient instead of a passphrase. Agree on the recipient encoding and authenticated, one-time QR pairing protocol with the iOS app. Bind the session to the operation and paired peer; use a post-quantum protected local channel for file bytes. The app requests Face ID approval for encryption and processes the payload on the phone. For decryption, require fresh Face ID to use the device-bound Secure Enclave private key. Verify portability by copying only the archive to a second computer and unlocking it with the original iPhone.
+- [ ] Add `--transfer` to `seccy secrets export` and `seccy encrypt`: stream to the iPhone and store the encrypted file there, without creating an output or temporary archive on the source computer. Reject `--out` with `--transfer`. At encryption time, let the iPhone user choose **keep** or **remove after first successful read**.
+- [ ] Add `seccy decrypt --transfer`: display a one-time QR code and receive the file selected and approved on the iPhone. For remove-on-first-read, delete the phone's copy only after the receiving CLI acknowledges successful authenticated decryption and receipt. Keep the copy on cancellation, interrupted transfer or missing acknowledgment.
+
 ### `seccy s exec` environment bindings
 
 - [ ] Add `--inherit` to reuse a requested source variable from the parent environment without decrypting or prompting for it. For a `SOURCE:DEST` binding, look up `SOURCE`, not `DEST`. If the source is absent, use normal secret resolution.

@@ -7,12 +7,16 @@ use std::{
 use zeroize::Zeroizing;
 
 pub fn hidden(limit: usize) -> Result<Zeroizing<Vec<u8>>> {
+    hidden_prompt("Secret: ", limit)
+}
+
+pub fn hidden_prompt(prompt: &str, limit: usize) -> Result<Zeroizing<Vec<u8>>> {
     use std::os::fd::AsRawFd;
     let mut tty = OpenOptions::new()
         .read(true)
         .write(true)
         .open("/dev/tty")
-        .context("secret input requires a terminal; use --from-stdin or --from-file")?;
+        .context("hidden input requires a controlling terminal")?;
     ensure!(tty.is_terminal(), "secret input requires a terminal");
     let fd = tty.as_raw_fd();
     let mut original = std::mem::MaybeUninit::<libc::termios>::uninit();
@@ -40,7 +44,7 @@ pub fn hidden(limit: usize) -> Result<Zeroizing<Vec<u8>>> {
         unsafe { libc::tcsetattr(fd, libc::TCSAFLUSH, &noecho) } == 0,
         "cannot disable terminal echo"
     );
-    write!(tty, "Secret: ")?;
+    write!(tty, "{prompt}")?;
     tty.flush()?;
     let mut value = Zeroizing::new(Vec::new());
     loop {

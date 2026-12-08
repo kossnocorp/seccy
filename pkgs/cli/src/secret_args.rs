@@ -40,12 +40,31 @@ pub enum SecretsCommand {
     Enroll(EnrollArgs),
     /// Re-encrypt active-file secrets to the current recipients, atomically
     Reencrypt(crate::Empty),
+    /// Export one file's profile to a passphrase-encrypted age archive
+    Export(ExportArgs),
+    /// Import an age archive and encrypt its values for this profile's recipients
+    Import(ImportArgs),
     /// Re-enter one or all active-file secrets and atomically encrypt to selected recipients
     Reset(ResetSecretsArgs),
     /// Remove a secret from the active file
     Remove(NameArgs),
     /// Manage public recipients
     Recipients(RecipientArgs),
+}
+#[derive(Args)]
+pub struct ExportArgs {
+    /// Protect the archive with a prompted passphrase (default)
+    #[usage(long)]
+    pub keyphrase: bool,
+    /// New archive path
+    #[usage(long, default = "seccy.export.enc")]
+    pub out: PathBuf,
+}
+#[derive(Args)]
+pub struct ImportArgs {
+    /// Archive to read
+    #[usage(long = "in", default = "seccy.export.enc")]
+    pub input: PathBuf,
 }
 #[derive(Args)]
 pub struct SetArgs {

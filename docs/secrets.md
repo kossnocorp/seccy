@@ -120,6 +120,37 @@ secret are copied into that file, keeping it portable.
 - `remove NAME` removes only an active-file definition; an inherited value may
   become visible again.
 
+## Portable secrets archives
+
+```sh
+seccy secrets export                           # creates ./seccy.export.enc
+seccy secrets export --keyphrase --out backup.enc -s project.toml -p prod
+seccy secrets import                           # reads ./seccy.export.enc
+seccy secrets import --in backup.enc -s destination.toml -p prod
+```
+
+Export selects one secrets file and profile, prompts twice on the controlling
+terminal for a hidden passphrase, and decrypts its values using the usual
+identity selection. If several files exist, select one in the picker or with
+`-s`. Export creates a private archive and refuses to overwrite an existing path.
+`--keyphrase` is the default; use a strong generated passphrase.
+
+The archive is a standard [age](https://c2sp.org/age) passphrase-encrypted file.
+Copy it to another computer and enter the same passphrase to import it; the
+original hardware keys are not needed. For independent recovery, `age --decrypt
+backup.enc` emits versioned JSON with `version: 1` and a `secrets` array of
+`name` and `value_base64` pairs. This output contains the secret values.
+
+Import prompts once, authenticates the entire archive, and writes the values to
+the selected destination profile using **its** configured recipients (including
+per-secret overrides). Configure recipients there first. Matching names are
+replaced, new names are added, and unrelated values are preserved. The update
+is atomic; an incorrect passphrase, damaged archive, or encryption failure
+leaves the destination file unchanged. The archive transfers values only, not
+recipient policies, private keys, bundles or wrappers.
+
+## Secrets file storage
+
 The files contain public metadata and ciphertext. They can be version-controlled,
 but secret names and recipients are visible. Writes use a private temporary file
 in the same directory, fsync and atomic replacement; the resulting mode is 0600.

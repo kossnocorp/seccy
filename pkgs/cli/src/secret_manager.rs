@@ -1,4 +1,5 @@
 //! Managed secrets CLI. Plaintext is never logged or written to a temporary file.
+mod archive;
 mod enroll;
 mod register;
 use crate::secret_args::*;
@@ -474,7 +475,10 @@ pub fn run(
     if let Some(selected) = args.identity.as_deref()
         && matches!(
             command,
-            SecretsCommand::Get(_) | SecretsCommand::Exec(_) | SecretsCommand::Reencrypt(_)
+            SecretsCommand::Get(_)
+                | SecretsCommand::Exec(_)
+                | SecretsCommand::Reencrypt(_)
+                | SecretsCommand::Export(_)
         )
     {
         let machine = if key_config.keys.contains_key(selected) {
@@ -509,6 +513,7 @@ pub fn run(
     let mutation = matches!(
         command,
         SecretsCommand::Set(_)
+            | SecretsCommand::Import(_)
             | SecretsCommand::Enroll(_)
             | SecretsCommand::Reencrypt(_)
             | SecretsCommand::Reset(_)
@@ -521,7 +526,8 @@ pub fn run(
         !(args.global && args.file.is_some()),
         "--global and --secrets are mutually exclusive"
     );
-    if mutation && args.file.is_none() {
+    let exporting = matches!(command, SecretsCommand::Export(_));
+    if (mutation || exporting) && args.file.is_none() {
         let mut detected = crate::secret_config::detected_files(global, &cwd)?;
         if args.global {
             let family = crate::secret_config::global_files(global);
@@ -544,6 +550,9 @@ pub fn run(
             )?;
             // Exactly the same isolated scope as an explicit --secrets selection.
             args.file = Some(detected[index].clone());
+            args.global = false;
+        } else if exporting && let Some(file) = detected.pop() {
+            args.file = Some(file);
             args.global = false;
         }
     }
@@ -575,7 +584,10 @@ pub fn run(
     );
     if matches!(
         &command,
-        SecretsCommand::Set(_) | SecretsCommand::Reset(_) | SecretsCommand::Reencrypt(_)
+        SecretsCommand::Set(_)
+            | SecretsCommand::Import(_)
+            | SecretsCommand::Reset(_)
+            | SecretsCommand::Reencrypt(_)
     ) && config
         .target_doc()
         .get("profiles")
@@ -587,6 +599,21 @@ pub fn run(
         config.persist_profile()?;
     }
     match command {
+        SecretsCommand::Export(export) => {
+            let count =
+                archive::export(&export.out, &config, args.identity.as_deref(), &key_config)?;
+            output.emit(
+                json!({"ok":true,"archive":export.out,"count":count,"profile":profile,"file":config.target}),
+                &format!("Exported {count} secrets to {}", export.out.display()),
+            )?;
+        }
+        SecretsCommand::Import(import) => {
+            let count = archive::import(&import.input, &mut config)?;
+            output.emit(
+                json!({"ok":true,"archive":import.input,"count":count,"profile":profile,"file":config.target}),
+                &format!("Imported {count} secrets into {}", config.target.display()),
+            )?;
+        }
         SecretsCommand::PivRecipients(_) => {
             let bindings = crate::platform::piv::recipients()?;
             output.emit(
