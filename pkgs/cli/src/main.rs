@@ -20,6 +20,17 @@ mod platform {
 fn main() {
     #[cfg(target_os = "macos")]
     {
+        // The prompt calls `w active --path` even on an empty command. Wrapper
+        // management is filesystem-only; `w run` execs a fresh CLI for secrets.
+        if matches!(
+            std::env::args_os()
+                .nth(1)
+                .as_deref()
+                .and_then(|s| s.to_str()),
+            Some("w" | "wrappers")
+        ) {
+            return cli_main();
+        }
         seccy_macos_ui::configure_notifications();
         seccy_macos_ui::run(cli_entry);
     }

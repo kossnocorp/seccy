@@ -253,6 +253,12 @@ fn shell_wrappers_pin_the_source_and_keep_overrides_in_the_shell() {
     use sha2::{Digest, Sha256};
     let temp = tempfile::tempdir().unwrap();
     let home = temp.path();
+    // Same-name wrapping: "demo" must reach this executable exactly once.
+    let bin = home.join("bin");
+    fs::create_dir(&bin).unwrap();
+    let target = bin.join("demo");
+    fs::write(&target, "#!/bin/sh\nexec /bin/sh \"$@\"\n").unwrap();
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o700)).unwrap();
     let public = initialize(home);
     set(home, "PERSONAL", b"personal");
     set(home, "WORK", b"work");
@@ -269,7 +275,6 @@ value = "{secret}"
 [profiles.shared.bundles.selected]
 secrets = ["{source}:TOKEN"]
 [wrappers.demo]
-command = "/bin/sh"
 args = ["-c", 'printf "%s|%s\n" "$TOKEN" "$1"', "demo"]
 bundles = "selected"
 profile = "shared"
@@ -294,9 +299,15 @@ profile = "shared"
         } else {
             r#"eval "$(seccy activate zsh)""#
         };
+        let prompt = match shell {
+            "bash" => "_seccy_prompt",
+            "zsh" => r#"for hook in "${precmd_functions[@]}"; do "$hook"; done"#,
+            "fish" => "emit fish_prompt",
+            _ => unreachable!(),
+        };
         let script = format!(
             r#"{init}
-demo "a b"
+/usr/bin/env demo "a b"
 cd project && demo --help
 seccy w activate demo:pinned
 cd ..
@@ -307,9 +318,24 @@ command seccy w active
 seccy w active
 seccy w reset
 demo '$(literal)'
+printf '[wrappers.extra]\nsecrets=["WORK"]\n' > seccy.toml
+{prompt}
+/bin/sh -c 'case "$(command -v extra)" in "$XDG_STATE_HOME"/seccy/wrappers/*/extra/extra) echo discovered;; esac'
+printf '[wrappers.renamed]\nsecrets=["WORK"]\n' > seccy.toml
+{prompt}
+/bin/sh -c '! command -v extra && command -v renamed >/dev/null && echo renamed'
+/bin/rm seccy.toml
+{prompt}
+/bin/sh -c '! command -v renamed && echo removed'
 "#
         );
         let out = Command::new(shell)
+            .arg(match shell {
+                "bash" => "--norc",
+                "zsh" => "-f",
+                "fish" => "--no-config",
+                _ => unreachable!(),
+            })
             .args(["-c", &script])
             .current_dir(home)
             .env("HOME", home)
@@ -319,7 +345,8 @@ demo '$(literal)'
             .env(
                 "PATH",
                 format!(
-                    "{}:{}",
+                    "{}:{}:{}",
+                    bin.display(),
                     Path::new(env!("CARGO_BIN_EXE_seccy"))
                         .parent()
                         .unwrap()
@@ -342,7 +369,7 @@ demo '$(literal)'
         assert!(out.status.success(), "{shell}: {out:?}");
         assert_eq!(
             String::from_utf8_lossy(&out.stdout),
-            "personal|a b\nwork|--help\nwork|a b\ndemo\npinned\nwork|$(literal)\n",
+            "personal|a b\nwork|--help\nwork|a b\ndemo\npinned\nwork|$(literal)\ndiscovered\nrenamed\nremoved\n",
             "{shell}: {out:?}"
         );
     }

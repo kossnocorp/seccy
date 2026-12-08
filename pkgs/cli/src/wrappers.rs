@@ -20,11 +20,17 @@ enum Action {
     /// Clear this shell's pins and suppressions
     Reset(crate::Empty),
     /// Print active command names for the shell hook
-    Active(crate::Empty),
+    Active(Active),
     /// Invoke an active wrapper (shell hook)
     Run(Invoke),
 }
 
+#[derive(CliArgs)]
+struct Active {
+    /// Print PATH with an executable directory for each active wrapper (shell hook)
+    #[usage(long)]
+    path: bool,
+}
 #[derive(CliArgs)]
 struct Name {
     name: String,
@@ -60,6 +66,7 @@ pub use implementation::{Wrapper, run};
 
 #[cfg(target_os = "macos")]
 mod implementation {
+    mod shims;
     use super::*;
     use crate::{Output, secret_config as sc};
     use anyhow::{Context, Result, bail, ensure};
@@ -103,7 +110,9 @@ mod implementation {
 
     fn check_name(n: &str) -> Result<()> {
         ensure!(
-            sc::valid_id(n) && n.as_bytes()[0].is_ascii_alphabetic() && n != "seccy",
+            sc::valid_id(n)
+                && n.as_bytes()[0].is_ascii_alphabetic()
+                && !n.eq_ignore_ascii_case("seccy"),
             "invalid wrapper command name {n:?}"
         );
         Ok(())
@@ -261,6 +270,10 @@ mod implementation {
             check_name(name)?;
         }
         match args.action {
+            Action::Active(Active { path: true }) => {
+                ensure!(!output.structured(), "wrapper PATH requires shell output");
+                return shims::print_path(paths, global, &cwd, &state);
+            }
             Action::Activate(n) => {
                 let (name, alias) = n.name.split_once(':').unwrap_or((&n.name, &n.name));
                 check_name(alias)?;
@@ -296,10 +309,9 @@ mod implementation {
                 for b in spec.bundles {
                     cmd.arg("-b").arg(b);
                 }
-                cmd.args(spec.secrets)
-                    .arg("--")
-                    .arg(spec.command.unwrap_or(pin.name))
-                    .args(spec.args);
+                let target = spec.command.unwrap_or(pin.name);
+                shims::skip_target(&mut cmd, &inv.name, &target)?;
+                cmd.args(spec.secrets).arg("--").arg(target).args(spec.args);
                 // Use the actual OS arguments after --, as managed exec does.
                 cmd.args(env::args_os().skip_while(|a| a != "--").skip(1))
                     .env_remove("SECCY_WRAPPER_STATE");

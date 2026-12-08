@@ -232,13 +232,23 @@ before yours. `secrets` and `bundles` each accept one string or a list; choose
 at least one binding or bundle. They use the same binding syntax and child
 environment as `seccy exec`. Navigation does not decrypt anything.
 
-Shell startup and directory changes discover wrappers from global to local,
+Shell startup, directory changes, and each interactive prompt discover wrappers from global to local,
 then from the filesystem root toward the current directory. Each `.local.toml`
 is considered after its base. Different names coexist; a closer definition
 replaces the entire wrapper, even if it specifies `auto = false`. **Every
 wrapper resolves its profile, bundles, secrets and public recipients from
 its own file only**, as if invoked with `seccy exec -s /absolute/source.toml`.
 An overlay cannot borrow secrets from its base. The default profile is `default`.
+
+After editing a config in place, press Enter to pick up added, removed or renamed
+wrappers. Each active name has its own executable directory on `PATH`, so
+`which gh` shows a path like
+`${XDG_STATE_HOME:-$HOME/.local/state}/seccy/wrappers/<context>/gh/gh`.
+Scripts and subprocesses inherit those entries. A wrapped `gh` skips its own
+directory to reach the underlying executable; other wrappers remain available.
+The context includes the working directory, config paths and shell overrides, so
+two terminals in the same project can expose different commands. The generated
+launchers contain no secret values. Use `seccy w list` to see the declaring file.
 
 ```sh
 seccy w list                         # name, status, target command and source

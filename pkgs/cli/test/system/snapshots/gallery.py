@@ -104,6 +104,11 @@ def fixture(binary, case):
 def capture(exe, args, case, width):
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, width, 0, 0))
+    # Capture the CLI's own line endings. Darwin's PTY can insert a second CR
+    # when an ONLCR expansion straddles an output-queue boundary.
+    attrs = termios.tcgetattr(slave)
+    attrs[1] &= ~termios.ONLCR
+    termios.tcsetattr(slave, termios.TCSANOW, attrs)
 
     def controlling_tty():
         os.setsid()

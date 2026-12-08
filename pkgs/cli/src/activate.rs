@@ -47,7 +47,7 @@ pub fn run(
                 format!("'{}'", s.replace('\'', "'\\''"))
             })
         };
-        let mut words = vec![quote(&env::current_exe()?)?];
+        let mut words = vec![quote(&env::current_exe()?)?, "w".into()];
         for (flag, path) in [("--config", config), ("--global-secrets", global)] {
             if let Some(path) = path {
                 words.extend([flag.to_owned(), quote(&std::path::absolute(path)?)?]);
@@ -55,10 +55,10 @@ pub fn run(
         }
         let cli = words.join(" ");
         if shell == "fish" {
-            script.push_str(&format!("function _seccy_w\n set -lx SECCY_WRAPPER_STATE \"$_seccy_state\"\n command {cli} w $argv\nend\n"));
+            script.push_str(&format!("function _seccy_w\n set -lx SECCY_WRAPPER_STATE \"$_seccy_state\"\n command {cli} $argv\nend\n"));
             script.push_str(include_str!("wrappers.fish"));
         } else {
-            script.push_str(&format!("_seccy_w() {{ SECCY_WRAPPER_STATE=\"${{_seccy_state-}}\" command {cli} w \"$@\"; }}\n"));
+            script.push_str(&format!("_seccy_w() {{ SECCY_WRAPPER_STATE=\"${{_seccy_state-}}\" command {cli} \"$@\"; }}\n"));
             script.push_str(include_str!("wrappers.sh"));
         }
     }

@@ -1,20 +1,12 @@
 function _seccy_refresh --on-variable PWD
-    set -l names (_seccy_w active)
+    set -l next (_seccy_w active --path)
     or return
-    for name in $_seccy_owned
-        functions -e $name
+    if test "$next" != (string join : -- $PATH)
+        set -gx PATH (string split : -- "$next")
     end
-    set -g _seccy_owned
-    for name in $names
-        if functions -q $name; or builtin -q $name; or contains -- $name if else end for while switch case begin function and or not time command exec
-            printf 'seccy: skipping %s (shell command already exists)\n' $name >&2
-            continue
-        end
-        function $name --inherit-variable name
-            _seccy_w run $name -- $argv
-        end
-        set -ga _seccy_owned $name
-    end
+end
+function _seccy_prompt --on-event fish_prompt
+    _seccy_refresh
 end
 function _seccy_apply
     set -g _seccy_state $argv[1]
